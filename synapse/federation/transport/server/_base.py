@@ -65,6 +65,7 @@ class Authenticator:
         self.keyring = hs.get_keyring()
         self.server_name = hs.hostname
         self._is_mine_server_name = hs.is_mine_server_name
+        self._get_server_name_for_request = hs.get_server_name_for_request
         self.store = hs.get_datastores().main
         self.federation_domain_whitelist = (
             hs.config.federation.federation_domain_whitelist
@@ -80,10 +81,13 @@ class Authenticator:
         self, request: SynapseRequest, content: JsonDict | None
     ) -> str:
         now = self._clock.time_msec()
+        # SynACK: the request was signed for whichever of our server names it is
+        # addressed to. That is the `destination` in the X-Matrix header (checked
+        # below), or for senders that omit it, the host the request was sent to.
         json_request: JsonDict = {
             "method": request.method.decode("ascii"),
             "uri": request.uri.decode("ascii"),
-            "destination": self.server_name,
+            "destination": self._get_server_name_for_request(request),
             "signatures": {},
         }
 
@@ -116,6 +120,8 @@ class Authenticator:
                         f"Destination mismatch in auth header, received: {destination!r}",
                         Codes.UNAUTHORIZED,
                     )
+                if destination is not None:
+                    json_request["destination"] = destination
         if (
             self.federation_domain_whitelist is not None
             and origin not in self.federation_domain_whitelist
@@ -137,6 +143,7 @@ class Authenticator:
 
         logger.debug("Request from %s", origin)
         request.requester = origin
+        request.federation_destination = json_request["destination"]
 
         # If we get a valid signed request from the other side, its probably
         # alive

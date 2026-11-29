@@ -249,7 +249,7 @@ class UserDirectoryBackgroundUpdateStore(StateDeltasStore):
         processed_event_count = 0
 
         for room_id, event_count in rooms_to_work_on:
-            is_in_room = await self.is_host_joined(room_id, self.server_name)  # type: ignore[attr-defined]
+            is_in_room = await self.is_any_host_joined(room_id, self.hs.hostnames)  # type: ignore[attr-defined]
 
             if is_in_room:
                 users_with_profile = await self.get_users_in_room_with_profiles(room_id)  # type: ignore[attr-defined]

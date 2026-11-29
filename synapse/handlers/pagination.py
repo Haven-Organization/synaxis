@@ -451,7 +451,7 @@ class PaginationHandler:
             write=True,
         ):
             # first check that we have no users in this room
-            joined = await self.store.is_host_joined(room_id, self.server_name)
+            joined = await self.store.is_any_host_joined(room_id, self.hs.hostnames)
             if joined:
                 if force:
                     logger.info(

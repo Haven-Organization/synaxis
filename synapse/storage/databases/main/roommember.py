@@ -1191,6 +1191,16 @@ class RoomMemberWorkerStore(EventsWorkerStore, CacheInvalidationWorkerStore):
     async def is_host_joined(self, room_id: str, host: str) -> bool:
         return await self._check_host_room_membership(room_id, host, Membership.JOIN)
 
+    async def is_any_host_joined(self, room_id: str, hosts: Iterable[str]) -> bool:
+        """SynACK: whether any of `hosts` is joined to the room.
+
+        Used with all of our own server names, to ask "are we in this room".
+        """
+        for host in hosts:
+            if await self.is_host_joined(room_id, host):
+                return True
+        return False
+
     @cached(max_entries=10000)
     async def is_host_invited(self, room_id: str, host: str) -> bool:
         return await self._check_host_room_membership(room_id, host, Membership.INVITE)

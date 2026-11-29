@@ -1181,7 +1181,7 @@ class DeviceWriterHandler(DeviceHandler):
                                 room_id
                             )
                         )
-                        hosts.discard(self.server_name)
+                        hosts.difference_update(self.hs.hostnames)
                         # For rooms with partial state, `hosts` is merely an
                         # approximation. When we transition to a full state room, we
                         # will have to send out device list updates to any servers we
@@ -1316,7 +1316,7 @@ class DeviceWriterHandler(DeviceHandler):
         assert known_hosts_at_join is not None
         potentially_changed_hosts.difference_update(known_hosts_at_join)
 
-        potentially_changed_hosts.discard(self.server_name)
+        potentially_changed_hosts.difference_update(self.hs.hostnames)
 
         if not potentially_changed_hosts:
             # Nothing to do.

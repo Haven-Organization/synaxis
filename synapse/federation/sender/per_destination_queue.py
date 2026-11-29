@@ -718,7 +718,7 @@ class PerDestinationQueue:
                     new_pdus = await filter_events_for_server(
                         self._storage_controllers,
                         self._destination,
-                        self.server_name,
+                        self._hs.hostnames,
                         new_pdus,
                         redact=False,
                         filter_out_erased_senders=True,
@@ -1110,6 +1110,7 @@ class StickyEventBacklogTracker:
         """
 
         self._own_server_name = hs.hostname
+        self._own_server_names = hs.hostnames
 
         self._storage_controllers = hs.get_storage_controllers()
 
@@ -1175,7 +1176,7 @@ class StickyEventBacklogTracker:
         sticky_events = await filter_events_for_server(
             self._storage_controllers,
             target_server_name=self._destination,
-            local_server_name=self._own_server_name,
+            local_server_name=self._own_server_names,
             events=sticky_events,
             # Omit filtered events instead of redacting them
             # (As if the remote isn't allowed to see them, there's no point sending them there.

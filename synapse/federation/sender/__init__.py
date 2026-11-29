@@ -824,7 +824,8 @@ class FederationSender(AbstractFederationSender):
         # table and we'll get back to it later.
 
         destinations = set(destinations)
-        destinations.discard(self.server_name)
+        # SynACK: never send to any of our own server names.
+        destinations.difference_update(self.hs.hostnames)
         logger.debug("Sending to: %s", str(destinations))
 
         if not destinations:

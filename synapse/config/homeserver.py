@@ -43,6 +43,7 @@ from .mas import MasConfig
 from .matrixrtc import MatrixRtcConfig
 from .metrics import MetricsConfig
 from .modules import ModulesConfig
+from .multi_domain import MultiDomainConfig
 from .oembed import OembedConfig
 from .oidc import OIDCConfig
 from .password_auth_providers import PasswordAuthProviderConfig
@@ -97,6 +98,8 @@ class HomeServerConfig(RootConfig):
         ApiConfig,
         AppServiceConfig,
         KeyConfig,
+        # SynACK: after ServerConfig and KeyConfig, whose values it reads
+        MultiDomainConfig,
         SAML2Config,
         OIDCConfig,
         CasConfig,

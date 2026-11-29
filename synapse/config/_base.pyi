@@ -34,6 +34,7 @@ from synapse.config import (  # noqa: F401
     matrixrtc,
     metrics,
     modules,
+    multi_domain,
     oembed,
     oidc,
     password_auth_providers,
@@ -128,6 +129,7 @@ class RootConfig:
     task_scheduler: task_scheduler.TaskSchedulerConfig
     mas: mas.MasConfig
     matrix_rtc: matrixrtc.MatrixRtcConfig
+    multi_domain: multi_domain.MultiDomainConfig
 
     config_classes: list[type["Config"]] = ...
     config_files: list[str]

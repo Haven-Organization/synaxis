@@ -103,6 +103,7 @@ class RoomSummaryHandler:
         self._storage_controllers = hs.get_storage_controllers()
         self._event_serializer = hs.get_event_client_serializer()
         self._server_name = hs.hostname
+        self._hostnames = hs.hostnames
         self._federation_client = hs.get_federation_client()
         self._ratelimiter = Ratelimiter(
             store=self._store,
@@ -216,8 +217,8 @@ class RoomSummaryHandler:
         """See docstring for SpaceSummaryHandler.get_room_hierarchy."""
 
         # If the room is available locally, quickly check that the user can access it.
-        local_room = await self._store.is_host_joined(
-            requested_room_id, self._server_name
+        local_room = await self._store.is_any_host_joined(
+            requested_room_id, self._hostnames
         )
         if not admin_skip_room_visibility_check:
             if local_room and not await self._is_local_room_accessible(
@@ -316,7 +317,7 @@ class RoomSummaryHandler:
             inaccessible_children: set[str] = set()
 
             # If the room is known locally, summarise it!
-            is_in_room = await self._store.is_host_joined(room_id, self._server_name)
+            is_in_room = await self._store.is_any_host_joined(room_id, self._hostnames)
             if is_in_room:
                 room_entry = await self._summarize_local_room(
                     requester,
@@ -454,7 +455,7 @@ class RoomSummaryHandler:
             room_id = child_room.get("state_key")
             assert isinstance(room_id, str)
             # If the room is unknown, skip it.
-            if not await self._store.is_host_joined(room_id, self._server_name):
+            if not await self._store.is_any_host_joined(room_id, self._hostnames):
                 continue
 
             room_entry = await self._summarize_local_room(
@@ -904,7 +905,7 @@ class RoomSummaryHandler:
         Returns:
             summary dict to return
         """
-        is_in_room = await self._store.is_host_joined(room_id, self._server_name)
+        is_in_room = await self._store.is_any_host_joined(room_id, self._hostnames)
 
         if is_in_room:
             room_entry = await self._summarize_local_room(

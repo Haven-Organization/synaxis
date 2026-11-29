@@ -116,7 +116,7 @@ class RoomPolicyHandler:
         if policy_server is None or not isinstance(policy_server, str):
             return None  # no policy server
 
-        if policy_server == self._hs.hostname:
+        if self._hs.is_mine_server_name(policy_server):
             return None  # Synapse itself can't be a policy server (currently)
 
         try:

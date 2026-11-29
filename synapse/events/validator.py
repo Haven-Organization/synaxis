@@ -40,7 +40,15 @@ from synapse.events.utils import (
     validate_canonicaljson,
 )
 from synapse.storage.controllers.state import server_acl_evaluator_from_event
-from synapse.types import EventID, JsonDict, JsonMapping, RoomID, StrCollection, UserID
+from synapse.types import (
+    EventID,
+    JsonDict,
+    JsonMapping,
+    RoomID,
+    StrCollection,
+    UserID,
+    get_domain_from_id,
+)
 
 
 class EventValidator:
@@ -98,8 +106,10 @@ class EventValidator:
 
         elif event.type == EventTypes.ServerACL:
             server_acl_evaluator = server_acl_evaluator_from_event(event)
+            # SynACK: an ACL may not deny the server name of its own sender. Other
+            # names of ours may be denied, like any other server.
             if not server_acl_evaluator.server_matches_acl_event(
-                config.server.server_name
+                get_domain_from_id(event.sender)
             ):
                 raise SynapseError(
                     400, "Can't create an ACL event that denies the local server"

@@ -458,6 +458,7 @@ class DeleteMediaByDateSize(RestServlet):
         self.store = hs.get_datastores().main
         self.auth = hs.get_auth()
         self.server_name = hs.hostname
+        self._is_mine_server_name = hs.is_mine_server_name
         self.media_repository = hs.get_media_repository()
 
     async def on_POST(
@@ -478,7 +479,7 @@ class DeleteMediaByDateSize(RestServlet):
             )
 
         # This check is useless, we keep it for the legacy endpoint only.
-        if server_name is not None and self.server_name != server_name:
+        if server_name is not None and not self._is_mine_server_name(server_name):
             raise SynapseError(HTTPStatus.BAD_REQUEST, "Can only delete local media")
 
         logger.info(

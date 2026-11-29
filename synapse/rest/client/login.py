@@ -54,7 +54,7 @@ from synapse.http.servlet import (
 from synapse.http.site import RequestInfo, SynapseRequest
 from synapse.rest.client._base import client_patterns
 from synapse.rest.well_known import WellKnownBuilder
-from synapse.types import JsonDict, UserID
+from synapse.types import JsonDict, UserID, get_domain_from_id
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -273,7 +273,10 @@ class LoginRestServlet(RestServlet):
                     approval_notice_medium=ApprovalNoticeMedium.NONE,
                 )
 
-        well_known_data = await self._well_known_builder.get_well_known()
+        # SynACK: describe the server name of the account that logged in.
+        well_known_data = await self._well_known_builder.get_well_known(
+            get_domain_from_id(result["user_id"])
+        )
         if well_known_data:
             result["well_known"] = well_known_data
         return 200, result

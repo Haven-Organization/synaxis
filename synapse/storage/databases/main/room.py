@@ -1237,7 +1237,7 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
                     if matches:
                         hostname = matches.group(1)
                         media_id = matches.group(2)
-                        if hostname == self.hs.hostname:
+                        if self.hs.is_mine_server_name(hostname):
                             local_media_mxcs.append(media_id)
                         else:
                             remote_media_mxcs.append((hostname, media_id))

@@ -72,24 +72,43 @@ class LocalKey(RestServlet):
     PATTERNS = (re.compile("^/_matrix/key/v2/server(/(?P<key_id>[^/]*))?$"),)
 
     def __init__(self, hs: "HomeServer"):
+        self.hs = hs
         self.config = hs.config
         self.clock = hs.get_clock()
+        # SynACK: one body per server name, served by the host the request was
+        # sent to.
+        self.response_bodies: dict[str, JsonDict] = {}
         self.update_response_body(self.clock.time_msec())
+
+    @property
+    def response_body(self) -> JsonDict:
+        """The primary name's response (stock attribute, kept for callers)."""
+        return self.response_bodies[self.config.server.server_name]
 
     def update_response_body(self, time_now_msec: int) -> None:
         refresh_interval = self.config.key.key_refresh_interval
         self.valid_until_ts = int(time_now_msec + refresh_interval)
-        self.response_body = self.response_json_object()
+        self.response_bodies = {
+            server_name: self.response_json_object(server_name)
+            for server_name in self.hs.hostnames
+        }
 
-    def response_json_object(self) -> JsonDict:
+    def response_json_object(self, server_name: str | None = None) -> JsonDict:
+        if server_name is None:
+            server_name = self.config.server.server_name
+        multi_domain = self.config.multi_domain
+        signing_keys = multi_domain.signing_keys[server_name]
+
         verify_keys = {}
-        for signing_key in self.config.key.signing_key:
+        for signing_key in signing_keys:
             verify_key_bytes = signing_key.verify_key.encode()
             key_id = "%s:%s" % (signing_key.alg, signing_key.version)
             verify_keys[key_id] = {"key": encode_base64(verify_key_bytes)}
 
         old_verify_keys = {}
-        for key_id, old_signing_key in self.config.key.old_signing_keys.items():
+        for key_id, old_signing_key in multi_domain.old_signing_keys[
+            server_name
+        ].items():
             verify_key_bytes = old_signing_key.encode()
             old_verify_keys[key_id] = {
                 "key": encode_base64(verify_key_bytes),
@@ -98,12 +117,12 @@ class LocalKey(RestServlet):
 
         json_object = {
             "valid_until_ts": self.valid_until_ts,
-            "server_name": self.config.server.server_name,
+            "server_name": server_name,
             "verify_keys": verify_keys,
             "old_verify_keys": old_verify_keys,
         }
-        for key in self.config.key.signing_key:
-            json_object = sign_json(json_object, self.config.server.server_name, key)
+        for key in signing_keys:
+            json_object = sign_json(json_object, server_name, key)
         return json_object
 
     def on_GET(
@@ -122,4 +141,4 @@ class LocalKey(RestServlet):
         # Update the expiry time if less than half the interval remains.
         if time_now + self.config.key.key_refresh_interval / 2 > self.valid_until_ts:
             self.update_response_body(time_now)
-        return 200, self.response_body
+        return 200, self.response_bodies[self.hs.get_server_name_for_request(request)]

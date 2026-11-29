@@ -221,17 +221,24 @@ class Keyring:
 
             # build a FetchKeyResult for each of our own keys, to shortcircuit the
             # fetcher.
-            self._local_verify_keys: dict[str, FetchKeyResult] = {}
-            for key_id, key in hs.config.key.old_signing_keys.items():
-                self._local_verify_keys[key_id] = FetchKeyResult(
-                    verify_key=key, valid_until_ts=key.expired
-                )
+            #
+            # SynACK: keyed by server name first. With several local names, a key
+            # of one name must never verify a signature claimed by another.
+            self._local_verify_keys: dict[str, dict[str, FetchKeyResult]] = {}
+            multi_domain = hs.config.multi_domain
+            for server_name in hs.hostnames:
+                local_keys: dict[str, FetchKeyResult] = {}
+                for key_id, key in multi_domain.old_signing_keys[server_name].items():
+                    local_keys[key_id] = FetchKeyResult(
+                        verify_key=key, valid_until_ts=key.expired
+                    )
 
-            vk = get_verify_key(hs.signing_key)
-            self._local_verify_keys[f"{vk.alg}:{vk.version}"] = FetchKeyResult(
-                verify_key=vk,
-                valid_until_ts=2**63,  # fake future timestamp
-            )
+                vk = get_verify_key(hs.get_signing_key(server_name))
+                local_keys[f"{vk.alg}:{vk.version}"] = FetchKeyResult(
+                    verify_key=vk,
+                    valid_until_ts=2**63,  # fake future timestamp
+                )
+                self._local_verify_keys[server_name] = local_keys
 
             # We reached the end of the block which means everything was successful, so
             # no exit handlers are needed (remove them all).
@@ -336,9 +343,10 @@ class Keyring:
         # If we are the originating server, short-circuit the key-fetch for any keys
         # we already have
         if self._is_mine_server_name(verify_request.server_name):
+            local_keys = self._local_verify_keys[verify_request.server_name]
             for key_id in verify_request.key_ids:
-                if key_id in self._local_verify_keys:
-                    found_keys[key_id] = self._local_verify_keys[key_id]
+                if key_id in local_keys:
+                    found_keys[key_id] = local_keys[key_id]
 
         key_ids_to_find = set(verify_request.key_ids) - found_keys.keys()
         if key_ids_to_find:

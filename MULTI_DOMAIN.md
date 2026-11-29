@@ -1,6 +1,6 @@
 # Multi-domain SynACK (design, branch `multi-domain`)
 
-Status: design, nothing implemented. Based on SynACK `a35b7236a8` (Synapse
+Status: phase 0 implemented (see "Phases"); the rest is design. Based on SynACK `a35b7236a8` (Synapse
 v1.166.0). Not deployed anywhere; the first live test will use new test
 subdomains, never a production server.
 
@@ -45,7 +45,24 @@ the homeserver for several Matrix server names at once, for example
     - server_name: example.com
       signing_key_path: /etc/synapse/example.com.signing.key
       public_baseurl: https://matrix.example.com/
+      # Optional: further HTTP hosts that address this name
+      hosts: [matrix.example.com]
   ```
+
+  `signing_key_path` defaults to `<config dir>/<name>.signing.key`, and a
+  missing key file is generated with `--generate-keys`, like the primary's.
+  `old_signing_keys` can be set per name too.
+
+- **Every name needs HTTP hosts of its own.** Some requests carry nothing but
+  the host they were sent to. The most important is
+  `GET /_matrix/key/v2/server`, which has no parameter saying whose keys are
+  wanted. With `.well-known` delegation, other servers send it to the
+  delegated host, so two names delegated to the same host could not be told
+  apart. Each name is addressed by its server name, the host of its
+  `public_baseurl`, and any `hosts` listed; a host may belong to one name
+  only (a config error otherwise). Requests to unknown hosts address the
+  primary, as in stock Synapse. The reverse proxy must pass the `Host`
+  header through.
 
 - The primary is a storage and compatibility detail, not a default identity.
   It is used only for:
@@ -251,7 +268,7 @@ code changes:
 
 | Phase | What | Done when |
 | --- | --- | --- |
-| 0 | Config and keys: `additional_server_names`, the name-to-key map, set-based `is_mine*`, the keyring fix, per-Host key endpoint and well-knowns, inbound verification with the addressed name, self-exclusion everywhere, the "any of our names in the room" helper | With one name, the full test suite passes unchanged. With two names, each serves its own keys |
+| 0 (done) | Config and keys: `additional_server_names`, the name-to-key map, set-based `is_mine*`, the keyring fix, per-Host key endpoint and well-knowns, inbound verification with the addressed name, self-exclusion everywhere, the "any of our names in the room" helper | With one name, the full test suite passes unchanged. With two names, each serves its own keys |
 | 1 | Accounts on additional names: registration, login, media URIs, user directory, localpart uniqueness | Users of both names chat in rooms that have no other server |
 | 2 | Outbound identity: per-sender event signing, `origin` through the federation client, per-origin transactions and EDUs, membership handshakes and countersignatures | An additional-name user joins and talks in a room on a separate stock Synapse |
 | 3 | Shared rooms: local join of a second name, inbound dedup and concurrency keys, ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
@@ -286,3 +303,32 @@ Open:
 The inventory this design is based on (four read-only audits, with file and
 line references at `a35b7236a8`) is kept outside the repository in
 `../multi-domain-notes/`.
+
+## Implementation notes
+
+### Phase 0
+
+- `synapse/config/multi_domain.py` (new): `additional_server_names`, the
+  per-name signing keys, old keys, public base URLs and the host-to-name map.
+  Registered after `KeyConfig` in `synapse/config/homeserver.py`.
+- `HomeServer` (`synapse/server.py`): `hostnames` (all names), set-based
+  `is_mine`, `is_mine_id`, `is_mine_server_name`; `get_signing_key(name)`;
+  `get_server_name_for_request(request)`.
+- `Keyring._local_verify_keys` is keyed by `(server_name, key_id)`.
+- `/_matrix/key/v2/server` and `/.well-known/matrix/{client,server}` answer
+  for the requested host's name. The login response's `well_known` describes
+  the user's own name.
+- Inbound federation requests are verified for the X-Matrix `destination`
+  (or the host), and `SynapseRequest.federation_destination` records it for
+  later phases.
+- "Ourselves" is all of our names when excluding hosts from a room's server
+  list, picking servers for remote joins and knocks, checking mxc hosts, and
+  filtering events for servers (`filter_events_for_server` accepts a set).
+- `RoomMemberWorkerStore.is_any_host_joined` and
+  `EventAuthHandler.is_local_host_in_room` answer "is any of our names in
+  this room", used by every caller that asked with the primary name only
+  (including the two that could corrupt a room).
+- An ACL event may not deny its own sender's server name (stock: the primary).
+- Pulled forward from phase 2 because it was a two-line change:
+  `EventBuilderFactory` signs a local event with its sender's name and key.
+- Tests: `tests/test_multi_domain.py`.

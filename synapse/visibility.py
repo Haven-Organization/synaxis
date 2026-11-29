@@ -22,6 +22,7 @@
 import logging
 from enum import Enum, auto
 from typing import (
+    AbstractSet,
     Collection,
     Final,
     Sequence,
@@ -690,8 +691,8 @@ def get_effective_room_visibility_from_state(state: StateMap[EventBase]) -> str:
 
 async def filter_events_for_server(
     storage: StorageControllers,
-    target_server_name: str,
-    local_server_name: str,
+    target_server_name: str | AbstractSet[str],
+    local_server_name: str | AbstractSet[str],
     events: Sequence[EventBase],
     *,
     redact: bool,
@@ -703,8 +704,9 @@ async def filter_events_for_server(
 
     Args:
         storage
-        target_server_name
-        local_server_name
+        target_server_name: the server the events are for. SynACK: a set of
+            server names when filtering for all of our own names at once.
+        local_server_name: our server name. SynACK: or all of our server names.
         events
         redact: Controls what to do with events which have been filtered out.
             If True, include their redacted forms; if False, omit them entirely.
@@ -732,12 +734,15 @@ async def filter_events_for_server(
     # otherwise a room could be fully joined after we retrieve those, which would then bypass
     # this check but would base the filtering on an outdated view of the membership events.
 
+    local_server_names = (
+        {local_server_name} if isinstance(local_server_name, str) else local_server_name
+    )
     partial_state_invisible_event_ids: set[str] = set()
     if filter_out_remote_partial_state_events:
         for e in events:
             sender_domain = get_domain_from_id(e.sender)
             if (
-                sender_domain != local_server_name
+                sender_domain not in local_server_names
                 and await storage.main.is_partial_state_room(e.room_id)
             ):
                 partial_state_invisible_event_ids.add(e.event_id)
@@ -759,16 +764,35 @@ async def filter_events_for_server(
         target_server_name,
     )
 
+    # SynACK: with a set of target names (all of our own names), an event is
+    # visible if it is visible to any one of them.
+    target_server_names = (
+        [target_server_name]
+        if isinstance(target_server_name, str)
+        else list(target_server_name)
+    )
+
+    def visible(e: EventBase) -> bool:
+        memberships = list(event_to_memberships.get(e.event_id, {}).values())
+        for target in target_server_names:
+            if event_visible_to_server(
+                sender=e.sender,
+                target_server_name=target,
+                history_visibility=event_to_history_vis[e.event_id],
+                erased_senders=erased_senders,
+                partial_state_invisible=e.event_id in partial_state_invisible_event_ids,
+                memberships=(
+                    memberships
+                    if len(target_server_names) == 1
+                    else [m for m in memberships if get_domain_from_id(m[0]) == target]
+                ),
+            ):
+                return True
+        return False
+
     to_return = []
     for e in events:
-        if event_visible_to_server(
-            sender=e.sender,
-            target_server_name=target_server_name,
-            history_visibility=event_to_history_vis[e.event_id],
-            erased_senders=erased_senders,
-            partial_state_invisible=e.event_id in partial_state_invisible_event_ids,
-            memberships=list(event_to_memberships.get(e.event_id, {}).values()),
-        ):
+        if visible(e):
             to_return.append(e)
         elif redact:
             to_return.append(prune_event(e))
@@ -824,7 +848,9 @@ async def _event_to_history_vis(
 
 
 async def _event_to_memberships(
-    storage: StorageControllers, events: Collection[EventBase], server_name: str
+    storage: StorageControllers,
+    events: Collection[EventBase],
+    server_name: str | AbstractSet[str],
 ) -> dict[str, StateMap[tuple[str, str]]]:
     """Get the remote membership list at each of the given events
 
@@ -861,12 +887,14 @@ async def _event_to_memberships(
         for key, event_id in key_to_eid.items()
     }
 
+    server_names = {server_name} if isinstance(server_name, str) else server_name
+
     def include(state_key: str) -> bool:
         # we avoid using get_domain_from_id here for efficiency.
         idx = state_key.find(":")
         if idx == -1:
             return False
-        return state_key[idx + 1 :] == server_name
+        return state_key[idx + 1 :] in server_names
 
     event_map = await storage.main.get_events(
         [

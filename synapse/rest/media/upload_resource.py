@@ -48,6 +48,7 @@ class BaseUploadServlet(RestServlet):
         self.filepaths = media_repo.filepaths
         self.store = hs.get_datastores().main
         self.server_name = hs.hostname
+        self._is_mine_server_name = hs.is_mine_server_name
         self.auth = hs.get_auth()
         self._media_repository_callbacks = (
             hs.get_module_api_callbacks().media_repository
@@ -146,7 +147,7 @@ class AsyncUploadServlet(BaseUploadServlet):
     ) -> None:
         requester = await self.auth.get_user_by_req(request)
 
-        if server_name != self.server_name:
+        if not self._is_mine_server_name(server_name):
             raise SynapseError(
                 404,
                 "Non-local server name specified",

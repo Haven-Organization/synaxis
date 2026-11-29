@@ -40,11 +40,19 @@ class WellKnownBuilder:
     def __init__(self, hs: "HomeServer"):
         self._config = hs.config
 
-    async def get_well_known(self) -> JsonDict | None:
+    async def get_well_known(self, server_name: str | None = None) -> JsonDict | None:
+        """
+        Args:
+            server_name: SynACK: which of our server names to describe. Defaults to
+                the primary.
+        """
         if not self._config.server.serve_client_wellknown:
             return None
 
-        result = {"m.homeserver": {"base_url": self._config.server.public_baseurl}}
+        if server_name is None:
+            server_name = self._config.server.server_name
+        base_url = self._config.multi_domain.public_baseurls[server_name]
+        result = {"m.homeserver": {"base_url": base_url}}
 
         if self._config.registration.default_identity_server:
             result["m.identity_server"] = {
@@ -69,10 +77,13 @@ class ClientWellKnownResource(DirectServeJsonResource):
 
     def __init__(self, hs: "HomeServer"):
         super().__init__(clock=hs.get_clock())
+        self._hs = hs
         self._well_known_builder = WellKnownBuilder(hs)
 
     async def _async_render_GET(self, request: SynapseRequest) -> tuple[int, JsonDict]:
-        r = await self._well_known_builder.get_well_known()
+        r = await self._well_known_builder.get_well_known(
+            self._hs.get_server_name_for_request(request)
+        )
         if not r:
             raise NotFoundError(".well-known not available")
 
@@ -87,18 +98,22 @@ class ServerWellKnownResource(Resource):
 
     def __init__(self, hs: "HomeServer"):
         super().__init__()
+        self._hs = hs
         self._serve_server_wellknown = hs.config.server.serve_server_wellknown
 
-        host, port = parse_server_name(hs.config.server.server_name)
+        # SynACK: one response per server name, chosen by the request's host.
+        self._responses: dict[str, bytes] = {}
+        for server_name in hs.hostnames:
+            host, port = parse_server_name(server_name)
 
-        # If we've got this far, then https://<server_name>/ must route to us, so
-        # we just redirect the traffic to port 443 instead of 8448.
-        if port is None:
-            port = 443
+            # If we've got this far, then https://<server_name>/ must route to us, so
+            # we just redirect the traffic to port 443 instead of 8448.
+            if port is None:
+                port = 443
 
-        self._response = json_encoder.encode({"m.server": f"{host}:{port}"}).encode(
-            "utf-8"
-        )
+            self._responses[server_name] = json_encoder.encode(
+                {"m.server": f"{host}:{port}"}
+            ).encode("utf-8")
 
     def render_GET(self, request: Request) -> bytes:
         if not self._serve_server_wellknown:
@@ -107,7 +122,7 @@ class ServerWellKnownResource(Resource):
             return b"404. Is anything ever truly *well* known?\n"
 
         request.setHeader(b"Content-Type", b"application/json")
-        return self._response
+        return self._responses[self._hs.get_server_name_for_request(request)]
 
 
 def well_known_resource(hs: "HomeServer") -> Resource:

@@ -42,7 +42,7 @@ from synapse.events import EventBase, make_event_from_dict
 from synapse.state import StateHandler
 from synapse.storage.databases.main import DataStore
 from synapse.synapse_rust.events import EventInternalMetadata
-from synapse.types import EventID, JsonDict, StrCollection
+from synapse.types import EventID, JsonDict, StrCollection, get_domain_from_id
 from synapse.types.state import StateFilter
 from synapse.util.clock import Clock
 from synapse.util.stringutils import random_string
@@ -77,6 +77,7 @@ class EventBuilder:
         _clock
         _hostname: The hostname of the server creating the event
         _signing_key: The signing key to use to sign the event as the server
+        _hostnames: SynACK: every server name of this homeserver
     """
 
     _state: StateHandler
@@ -85,6 +86,7 @@ class EventBuilder:
     _clock: Clock
     _hostname: str
     _signing_key: SigningKey
+    _hostnames: frozenset[str]
 
     room_version: RoomVersion
 
@@ -124,14 +126,14 @@ class EventBuilder:
         """Determines whether a user ID or room alias originates from this homeserver.
 
         Returns:
-            `True` if the hostname part of the user ID or room alias matches this
-            homeserver.
+            `True` if the hostname part of the user ID or room alias is one of the
+            server names of this homeserver.
             `False` otherwise, or if the user ID or room alias is malformed.
         """
         localpart_hostname = user_id.split(":", 1)
         if len(localpart_hostname) < 2:
             return False
-        return localpart_hostname[1] == self._hostname
+        return localpart_hostname[1] in self._hostnames
 
     async def build(
         self,
@@ -347,9 +349,11 @@ class EventBuilder:
 
 class EventBuilderFactory:
     def __init__(self, hs: "HomeServer"):
+        self.hs = hs
         self.clock = hs.get_clock()
         self.hostname = hs.hostname
         self.signing_key = hs.signing_key
+        self.hostnames = hs.hostnames
 
         self.store = hs.get_datastores().main
         self.state = hs.get_state_handler()
@@ -368,13 +372,20 @@ class EventBuilderFactory:
         Returns:
             EventBuilder
         """
+        # SynACK: an event is created and signed by its sender's server name.
+        # Events with a sender that is not one of ours (e.g. membership templates
+        # for remote users) keep stock behaviour and use the primary name.
+        hostname = get_domain_from_id(key_values["sender"])
+        if hostname not in self.hostnames:
+            hostname = self.hostname
         return EventBuilder(
             store=self.store,
             state=self.state,
             event_auth_handler=self._event_auth_handler,
             clock=self.clock,
-            hostname=self.hostname,
-            signing_key=self.signing_key,
+            hostname=hostname,
+            signing_key=self.hs.get_signing_key(hostname),
+            hostnames=self.hostnames,
             room_version=room_version,
             type=key_values["type"],
             state_key=key_values.get("state_key"),

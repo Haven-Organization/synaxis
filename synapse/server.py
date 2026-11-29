@@ -195,8 +195,11 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     # Old Python versions don't have `LiteralString`
+    from signedjson.types import SigningKey
     from txredisapi import ConnectionHandler
     from typing_extensions import LiteralString
+
+    from twisted.web.iweb import IRequest
 
     from synapse.handlers.jwt import JwtHandler
     from synapse.handlers.oidc import OidcHandler
@@ -346,6 +349,9 @@ class HomeServer(metaclass=abc.ABCMeta):
         self.hostname = hostname
         # the key we use to sign events and requests
         self.signing_key = config.key.signing_key[0]
+        # SynACK: every server name this deployment is the homeserver for.
+        # `hostname` is the primary one (see MULTI_DOMAIN.md).
+        self.hostnames: frozenset[str] = config.multi_domain.server_names
         self.config = config
         self._listening_services: list[Port] = []
         self._metrics_listeners: list[tuple[WSGIServer, Thread]] = []
@@ -682,24 +688,43 @@ class HomeServer(metaclass=abc.ABCMeta):
         return self._reactor
 
     def is_mine(self, domain_specific_string: DomainSpecificString) -> bool:
-        return domain_specific_string.domain == self.hostname
+        return domain_specific_string.domain in self.hostnames
 
     def is_mine_id(self, user_id: str) -> bool:
         """Determines whether a user ID or room alias originates from this homeserver.
 
         Returns:
-            `True` if the hostname part of the user ID or room alias matches this
-            homeserver.
+            `True` if the hostname part of the user ID or room alias is one of the
+            server names of this homeserver.
             `False` otherwise, or if the user ID or room alias is malformed.
         """
         localpart_hostname = user_id.split(":", 1)
         if len(localpart_hostname) < 2:
             return False
-        return localpart_hostname[1] == self.hostname
+        return localpart_hostname[1] in self.hostnames
 
     def is_mine_server_name(self, server_name: str) -> bool:
         """Determines whether a server name refers to this homeserver."""
-        return server_name == self.hostname
+        return server_name in self.hostnames
+
+    def get_server_name_for_request(self, request: "IRequest") -> str:
+        """SynACK: which of our server names an HTTP request is addressed to.
+
+        Decided by the host the request was sent to (`additional_server_names`
+        `hosts`). Unknown hosts address the primary name, as in stock Synapse.
+        Only for requests without better context: an authenticated user's own
+        domain, or a federation request's signed destination, take precedence.
+        """
+        host = request.getRequestHostname().decode("ascii", "replace").lower()
+        return self.config.multi_domain.server_name_by_host.get(host, self.hostname)
+
+    def get_signing_key(self, server_name: str) -> "SigningKey":
+        """SynACK: the key to sign events and requests as `server_name`.
+
+        Raises:
+            KeyError: `server_name` is not one of our names.
+        """
+        return self.config.multi_domain.signing_keys[server_name][0]
 
     @cache_in_self
     def get_clock(self) -> Clock:

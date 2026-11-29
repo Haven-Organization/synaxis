@@ -554,9 +554,9 @@ class RegistrationHandler:
                 # join rules). Otherwise we consider it as being joinable, at the risk of
                 # failing to join, but in this case there's little more we can do since
                 # we don't have a local user in the room to craft up an invite with.
-                requires_invite = await self.store.is_host_joined(
+                requires_invite = await self.store.is_any_host_joined(
                     room_id,
-                    self.server_name,
+                    self.hs.hostnames,
                 )
 
                 if requires_invite:

@@ -1416,7 +1416,8 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
         # If the local server is not one of allowed servers, then a remote
         # join must be done. Return the list of prospective servers based on
         # which can issue invites.
-        if self.hs.hostname not in servers_that_can_issue_invite:
+        # SynACK: a local join is possible if any of our names can issue invites.
+        if servers_that_can_issue_invite.isdisjoint(self.hs.hostnames):
             return True, list(servers_that_can_issue_invite)
 
         # Ensure the member should be allowed access via membership in a room.
@@ -1426,7 +1427,7 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
             )
         except SynapseError as e:
             if e.errcode == Codes.UNABLE_AUTHORISE_JOIN:
-                servers_that_can_issue_invite.discard(self.hs.hostname)
+                servers_that_can_issue_invite.difference_update(self.hs.hostnames)
                 return True, list(servers_that_can_issue_invite)
             raise
 
@@ -2010,7 +2011,7 @@ class RoomMemberMasterHandler(RoomMemberHandler):
         # and if it is the only entry we'd like to return a 404 rather than a
         # 500.
         remote_room_hosts = [
-            host for host in remote_room_hosts if host != self.hs.hostname
+            host for host in remote_room_hosts if not self.hs.is_mine_server_name(host)
         ]
 
         if len(remote_room_hosts) == 0:
@@ -2260,7 +2261,7 @@ class RoomMemberMasterHandler(RoomMemberHandler):
         """
         # filter ourselves out of remote_room_hosts
         remote_room_hosts = [
-            host for host in remote_room_hosts if host != self.hs.hostname
+            host for host in remote_room_hosts if not self.hs.is_mine_server_name(host)
         ]
 
         if len(remote_room_hosts) == 0:

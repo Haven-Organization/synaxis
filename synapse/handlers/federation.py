@@ -468,8 +468,8 @@ class FederationHandler:
             # positives from users having been erased.
             filtered_extremities = await filter_events_for_server(
                 self._storage_controllers,
-                self.server_name,
-                self.server_name,
+                self.hs.hostnames,
+                self.hs.hostnames,
                 events_to_check,
                 redact=False,
                 filter_out_erased_senders=False,
@@ -682,7 +682,9 @@ class FederationHandler:
 
         self._federation_event_handler.room_queues[room_id] = []
 
-        is_host_joined = await self.store.is_host_joined(room_id, self.server_name)
+        # SynACK: "joined" means any of our names. Otherwise a room that another
+        # of our names is in would have its extremities wiped below.
+        is_host_joined = await self.store.is_any_host_joined(room_id, self.hs.hostnames)
 
         if not is_host_joined:
             # We may have old forward extremities lying around if the homeserver left
@@ -852,8 +854,8 @@ class FederationHandler:
             # We can't take the new room's word for it.
             # Check to see that the predecessor room consents to the
             # room upgrade.
-            if not await self._event_auth_handler.is_host_in_room(
-                room_id=old_room_id, host=self.hs.hostname
+            if not await self._event_auth_handler.is_local_host_in_room(
+                room_id=old_room_id
             ):
                 logger.info(
                     "Ignoring unverified predecessor for %s during remote join: %s (not in old room)",
@@ -1105,9 +1107,7 @@ class FederationHandler:
             )
 
         # now check that we are *still* in the room
-        is_in_room = await self._event_auth_handler.is_host_in_room(
-            room_id, self.server_name
-        )
+        is_in_room = await self._event_auth_handler.is_local_host_in_room(room_id)
         if not is_in_room:
             logger.info(
                 "Got /make_join request for room %s we are no longer in",
@@ -1870,7 +1870,7 @@ class FederationHandler:
         events = await filter_events_for_server(
             self._storage_controllers,
             origin,
-            self.server_name,
+            self.hs.hostnames,
             events,
             redact=True,
             filter_out_erased_senders=True,
@@ -1905,7 +1905,7 @@ class FederationHandler:
         events = await filter_events_for_server(
             self._storage_controllers,
             origin,
-            self.server_name,
+            self.hs.hostnames,
             [event],
             redact=True,
             filter_out_erased_senders=True,
@@ -1939,7 +1939,7 @@ class FederationHandler:
         missing_events = await filter_events_for_server(
             self._storage_controllers,
             origin,
-            self.server_name,
+            self.hs.hostnames,
             missing_events,
             redact=True,
             filter_out_erased_senders=True,
@@ -2039,7 +2039,7 @@ class FederationHandler:
             "state_key": target_user_id,
         }
 
-        if await self._event_auth_handler.is_host_in_room(room_id, self.hs.hostname):
+        if await self._event_auth_handler.is_local_host_in_room(room_id):
             room_version_obj = await self.store.get_room_version(room_id)
             builder = self.event_builder_factory.for_room_version(
                 room_version_obj, event_dict

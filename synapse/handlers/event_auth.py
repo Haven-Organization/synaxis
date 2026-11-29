@@ -55,6 +55,7 @@ class EventAuthHandler:
         self._store = hs.get_datastores().main
         self._state_storage_controller = hs.get_storage_controllers().state
         self._server_name = hs.hostname
+        self._hostnames = hs.hostnames
         self._is_mine_id = hs.is_mine_id
 
     async def check_auth_rules_from_context(
@@ -167,6 +168,13 @@ class EventAuthHandler:
     async def is_host_in_room(self, room_id: str, host: str) -> bool:
         return await self._store.is_host_joined(room_id, host)
 
+    async def is_local_host_in_room(self, room_id: str) -> bool:
+        """SynACK: whether any of our server names is joined to the room."""
+        for host in self._hostnames:
+            if await self.is_host_in_room(room_id, host):
+                return True
+        return False
+
     async def assert_host_in_room(
         self, room_id: str, host: str, allow_partial_state_rooms: bool = False
     ) -> None:
@@ -250,7 +258,9 @@ class EventAuthHandler:
                 )
             elif not self._is_mine_id(user_id):
                 for room_id in allowed_rooms:
-                    if not await self._store.is_host_joined(room_id, self._server_name):
+                    if not await self._store.is_any_host_joined(
+                        room_id, self._hostnames
+                    ):
                         raise SynapseError(
                             400,
                             f"Unable to check if {user_id} is in allowed rooms.",

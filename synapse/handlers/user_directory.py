@@ -104,6 +104,7 @@ class UserDirectoryHandler(StateDeltasHandler):
         self.store = hs.get_datastores().main
         self._storage_controllers = hs.get_storage_controllers()
         self.server_name = hs.hostname
+        self.hs = hs
         self.clock = hs.get_clock()
         self.notifier = hs.get_notifier()
         self.is_mine_id = hs.is_mine_id
@@ -407,7 +408,7 @@ class UserDirectoryHandler(StateDeltasHandler):
         if joined is MatchChange.now_false:
             # Need to check if the server left the room entirely, if so
             # we might need to remove all the users in that room
-            is_in_room = await self.store.is_host_joined(room_id, self.server_name)
+            is_in_room = await self.store.is_any_host_joined(room_id, self.hs.hostnames)
             if not is_in_room:
                 logger.debug("Server left room: %r", room_id)
                 # Fetch all the users that we marked as being in user
