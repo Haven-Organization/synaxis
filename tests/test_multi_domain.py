@@ -946,7 +946,15 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
         self.assertEqual(code, 200)
         self.assertEqual(len(self.edus), 2)
 
+    def _duplicates_counted(self, type: str) -> float:
+        from synapse.federation.federation_server import duplicate_copies_counter
+
+        return duplicate_copies_counter.labels(
+            type=type, server_name=self.hs.hostname
+        )._value.get()
+
     def test_pdu_copies_are_handled_once(self) -> None:
+        before = self._duplicates_counted("pdu")
         for destination, txn in ((PRIMARY, "a1"), (SECOND, "b1")):
             code, response = self.get_success(
                 self._send(destination, txn, pdus=[self.pdu])
@@ -961,6 +969,8 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
         self.reactor.advance(10 * 60)
         self.get_success(self._send(SECOND, "b2", pdus=[self.pdu]))
         self.assertEqual(self.handled_pdus, [self.event_id])
+        # Both skipped copies are counted (for monitoring)
+        self.assertEqual(self._duplicates_counted("pdu") - before, 2)
 
     def test_pdu_copy_arriving_while_first_is_handled(self) -> None:
         self.pdu_gate = Deferred()
@@ -974,6 +984,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
         self.assertEqual(self.handled_pdus, [self.event_id])
 
     def test_edu_copies_are_handled_once(self) -> None:
+        before = self._duplicates_counted("edu")
         edu = {
             "edu_type": "org.synack.test",
             "content": {"user_id": "@x:remote.example"},
@@ -981,6 +992,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
         self.get_success(self._send(PRIMARY, "a1", edus=[edu]))
         self.get_success(self._send(SECOND, "b1", edus=[edu]))
         self.assertEqual(len(self.edus), 1)
+        self.assertEqual(self._duplicates_counted("edu") - before, 1)
 
         # Different content is a different EDU
         other = {

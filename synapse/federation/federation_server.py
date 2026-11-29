@@ -117,6 +117,14 @@ received_edus_counter = Counter(
     "synapse_federation_server_received_edus", "", labelnames=[SERVER_NAME_LABEL]
 )
 
+# SynACK: copies of PDUs/EDUs addressed to another of our server names, which
+# were acknowledged without being handled again (MULTI_DOMAIN.md)
+duplicate_copies_counter = Counter(
+    "synack_federation_server_duplicate_copies",
+    "Received PDUs and EDUs skipped as copies of ones already handled",
+    labelnames=["type", SERVER_NAME_LABEL],
+)
+
 received_queries_counter = Counter(
     "synapse_federation_server_received_queries",
     "",
@@ -594,6 +602,9 @@ class FederationServer(FederationBase):
             event_id = pdu.event_id
             with nested_logging_context(event_id):
                 if self._dedupe_copies and self._is_duplicate_pdu(event_id):
+                    duplicate_copies_counter.labels(
+                        type="pdu", **{SERVER_NAME_LABEL: self.server_name}
+                    ).inc()
                     logger.debug(
                         "Ignoring copy of PDU %s from %s sent to %s: already handled",
                         event_id,
@@ -640,6 +651,9 @@ class FederationServer(FederationBase):
             received_edus_counter.labels(**{SERVER_NAME_LABEL: self.server_name}).inc()
 
             if self._dedupe_copies and self._is_duplicate_edu(origin, edu_dict):
+                duplicate_copies_counter.labels(
+                    type="edu", **{SERVER_NAME_LABEL: self.server_name}
+                ).inc()
                 logger.debug(
                     "Ignoring copy of %s EDU from %s sent to %s: already handled",
                     edu_dict.get("edu_type"),
