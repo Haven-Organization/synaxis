@@ -190,7 +190,7 @@ class MultiDomainHandler:
                     " (primary)" if name == hs.hostname else "",
                     ", ".join(hosts),
                 )
-            if hs.config.worker.run_background_tasks:
+            if hs.config.worker.run_background_tasks and self._config.self_check:
                 self._clock.call_later(CHECK_DELAY, self._start_checks)
 
     async def server_name_for_room(self, room_id: str) -> str | None:

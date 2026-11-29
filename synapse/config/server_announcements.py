@@ -361,8 +361,12 @@ class ServerAnnouncementsConfig(Config):
                         "Must be a valid Matrix user ID", user_config_path
                     )
                 if UserID.from_string(user_id).domain != server_name:
+                    # SynACK: with several server names, only users of the primary
+                    # (the name that creates the rooms) can join them.
                     raise ConfigError(
-                        "Must be a local user: server announcement rooms are not federated",
+                        f"Must be a user of {server_name}: server announcement "
+                        "rooms are not federated, so only users of the server "
+                        "name that creates them can join",
                         user_config_path,
                     )
                 if user_id == self.room_management_mxid:
@@ -388,7 +392,15 @@ class ServerAnnouncementsConfig(Config):
                     raise ConfigError(
                         "Must be a valid Matrix user ID", user_config_path
                     )
-                if UserID.from_string(user_id).domain != server_name:
+                # SynACK: readers on any of our server names can be excluded
+                multi_domain = getattr(self.root, "multi_domain", None)
+                local_names = (
+                    multi_domain.server_names
+                    if multi_domain is not None
+                    and hasattr(multi_domain, "server_names")
+                    else {server_name}
+                )
+                if UserID.from_string(user_id).domain not in local_names:
                     raise ConfigError(
                         "Must be a local user: server announcement rooms are not federated",
                         user_config_path,

@@ -518,3 +518,40 @@ produce no errors.
     (the URIs resolve under any name).
 - Not covered by tests yet: a second name joining a room that is still
   partial-stated (it takes Synapse's existing remote-join path).
+
+### Phase 4: the test suite with users on an additional name
+
+`SYNACK_TEST_ADDITIONAL_NAME=1` makes every test homeserver also serve
+`second.test` (inline signing key, self-check off), and the test helper
+`register_user` creates users on it. The whole suite then runs with its users
+on a non-primary name:
+
+```sh
+SYNACK_TEST_ADDITIONAL_NAME=1 python -m twisted.trial -j16 tests
+```
+
+First run (2026-11-29): 439 of 5,836 tests failed. Triaged:
+
+- **Expected, not bugs:**
+  - tests that hardcode user IDs, aliases or mxc URIs on `test`, or derive
+    expectations from the primary's name (most failures);
+  - tests that register through `/register` without a Host header, which is
+    refused when additional names exist (fail-closed by design);
+  - tests that sign fake remote events with the primary's key for a
+    `second.test` user (rejected correctly);
+  - server announcement tests that set senders on `second.test` directly on
+    the config object; a real config refuses senders on another name than
+    the primary, since announcement rooms are not federated.
+- **Found and fixed:**
+  - the startup self-check made real DNS lookups in tests that advance the
+    clock; it can now be turned off with
+    `additional_server_names_self_check: false`;
+  - `excluded_user_ids` of server announcements refused users of additional
+    names (readers on every name get the announcements); the sender error
+    now says senders must be on the primary;
+  - the module API's `get_profile_for_user(localpart)` only looked on the
+    primary.
+- **Known limitations, documented:** password-provider modules
+  (`get_qualified_user_id`, synchronous) and the admin-triggered event
+  re-signing job (key rotation) cover the primary only.
+- Additional names may also be configured with an inline `signing_key`.

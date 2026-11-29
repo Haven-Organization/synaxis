@@ -97,7 +97,12 @@ from tests.server import (
 )
 from tests.test_utils import event_injection, setup_awaitable_errors
 from tests.test_utils.logging_setup import setup_logging
-from tests.utils import checked_cast, default_config, setupdb
+from tests.utils import (
+    SYNACK_TEST_ADDITIONAL_NAME,
+    checked_cast,
+    default_config,
+    setupdb,
+)
 
 if TYPE_CHECKING:
     from prometheus_client.registry import Collector
@@ -1145,7 +1150,15 @@ class HomeserverTestCase(TestCase):
             "mac": want_mac_digest,
             "inhibit_login": True,
         }
-        channel = self.make_request("POST", "/_synapse/admin/v1/register", body)
+        # SynACK: on the additional test server name, if enabled (tests/utils.py)
+        headers = (
+            [("Host", SYNACK_TEST_ADDITIONAL_NAME)]
+            if SYNACK_TEST_ADDITIONAL_NAME
+            else None
+        )
+        channel = self.make_request(
+            "POST", "/_synapse/admin/v1/register", body, custom_headers=headers
+        )
         self.assertEqual(channel.code, 200, channel.json_body)
 
         user_id = channel.json_body["user_id"]

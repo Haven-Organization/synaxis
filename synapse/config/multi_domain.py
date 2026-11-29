@@ -18,7 +18,7 @@ import urllib.parse
 from typing import TYPE_CHECKING, Any, Iterable
 
 import attr
-from signedjson.key import generate_signing_key, write_signing_keys
+from signedjson.key import generate_signing_key, read_signing_keys, write_signing_keys
 from signedjson.types import SigningKey
 
 from synapse.types import JsonDict
@@ -91,15 +91,24 @@ class MultiDomainConfig(Config):
             if not public_baseurl.endswith("/"):
                 public_baseurl += "/"
 
-            signing_key_path = entry.get("signing_key_path")
-            if signing_key_path is None:
-                assert config_dir_path is not None
-                signing_key_path = _default_signing_key_path(
-                    config_dir_path, server_name
+            if "signing_key" in entry:
+                # Inline, like the primary's `signing_key`
+                try:
+                    signing_keys = read_signing_keys([entry["signing_key"]])
+                except Exception as e:
+                    raise ConfigError(
+                        f"Invalid signing key: {e}", path + ("signing_key",)
+                    )
+            else:
+                signing_key_path = entry.get("signing_key_path")
+                if signing_key_path is None:
+                    assert config_dir_path is not None
+                    signing_key_path = _default_signing_key_path(
+                        config_dir_path, server_name
+                    )
+                signing_keys = self.root.key.read_signing_keys(
+                    signing_key_path, ".".join(path + ("signing_key_path",))
                 )
-            signing_keys = self.root.key.read_signing_keys(
-                signing_key_path, ".".join(path + ("signing_key_path",))
-            )
             old_signing_keys = self.root.key.read_old_signing_keys(
                 entry.get("old_signing_keys")
             )
@@ -119,6 +128,15 @@ class MultiDomainConfig(Config):
                 old_signing_keys=old_signing_keys,
                 hosts=frozenset(hosts),
             )
+
+        # Whether to check, at startup and periodically, that every name answers
+        # as itself through the public route (synapse/handlers/multi_domain.py).
+        self_check = config.get("additional_server_names_self_check", True)
+        if not isinstance(self_check, bool):
+            raise ConfigError(
+                "Must be true or false", ("additional_server_names_self_check",)
+            )
+        self.self_check: bool = self_check
 
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(
@@ -175,6 +193,8 @@ class MultiDomainConfig(Config):
                 entry.get("server_name"), str
             ):
                 continue  # read_config reports the error
+            if "signing_key" in entry:
+                continue  # inline key, nothing to generate
             signing_key_path = entry.get(
                 "signing_key_path",
                 _default_signing_key_path(config_dir_path, entry["server_name"]),
