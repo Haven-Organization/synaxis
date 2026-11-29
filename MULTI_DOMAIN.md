@@ -193,15 +193,24 @@ these rules so the call sites stay one-line changes.
   `mxc://example.com/X` resolve to the same file. That is harmless, and it
   is the reason media is never duplicated.
 - Unsupported on additional names at first, refused with a clear error: SSO,
-  OIDC, SAML and CAS logins; MAS delegated auth (its API only carries a
-  localpart); application services.
+  OIDC, SAML and CAS logins (their callback URLs are tied to one public base
+  URL).
+- Application services are supported on every name. A registration file may
+  name the server name its `sender_localpart` and its users belong to (a new,
+  optional SynACK key); without it, the primary is used, as in stock Synapse.
+- MAS delegated auth stays primary-only: its API identifies users by localpart
+  alone, so serving two names needs changes on the MAS side. Our deployment does
+  not use MAS.
+- The user directory is separate per name: each name treats only its own users
+  as local, and finds the other names' users the way it finds remote users
+  (through shared rooms).
 
 ### Storage
 
 There are no new tables and no changes to existing ones. The following need
 code changes:
 
-- **Usernames are unique across all of our names** (proposed decision 2):
+- **Usernames are unique across all of our names** (decided):
   `@alice:example.org` and `@alice:example.com` cannot both exist. Three
   stock tables are still keyed by the localpart alone (`profiles`,
   `user_filters`, `delayed_events`). Without this rule they would mix two
@@ -255,13 +264,20 @@ Testing:
   one host, with test certificates;
 - then the live test on new subdomains.
 
-## Open decisions
+## Decisions
 
-1. Primary plus explicit context (this document) versus fully equal names.
-2. Usernames unique across all of our names (proposed).
-3. Which features are unsupported on additional names at first: SSO and
-   friends, MAS, application services (proposed: all three).
-4. User directory: whether users of one name see users of the other as local.
+Decided 2026-11-29:
+
+1. A primary name plus explicit context everywhere else (this document), not
+   fully equal names.
+2. Usernames are unique across all of our names.
+3. Unsupported on additional names at first: SSO, OIDC, SAML and CAS.
+   Application services are supported on every name. MAS stays primary-only
+   because of its localpart-only API.
+4. The user directory is separate per name.
+
+Open:
+
 5. Server notices and auto-join: one notices user for every name, or one per
    name.
 
