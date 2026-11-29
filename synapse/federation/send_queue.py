@@ -223,6 +223,7 @@ class FederationRemoteSendQueue(AbstractFederationSender):
         edu_type: str,
         content: JsonDict,
         key: Hashable | None = None,
+        origin: str | None = None,
     ) -> None:
         """As per FederationSender"""
         if self.is_mine_server_name(destination):
@@ -232,7 +233,7 @@ class FederationRemoteSendQueue(AbstractFederationSender):
         pos = self._next_pos()
 
         edu = Edu(
-            origin=self.server_name,
+            origin=origin or self.server_name,
             destination=destination,
             edu_type=edu_type,
             content=content,

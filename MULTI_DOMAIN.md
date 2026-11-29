@@ -1,6 +1,6 @@
 # Multi-domain SynACK (design, branch `multi-domain`)
 
-Status: phases 0 and 1, and the inbound half of phase 3, implemented (see
+Status: phases 0, 1 and 2, and the inbound half of phase 3, implemented (see
 "Phases"); the rest is design. Based on SynACK `a35b7236a8` (Synapse
 v1.166.0). Not deployed anywhere; the first live test will use new test
 subdomains, never a production server.
@@ -291,7 +291,7 @@ code changes:
 | --- | --- | --- |
 | 0 (done) | Config and keys: `additional_server_names`, the name-to-key map, set-based `is_mine*`, the keyring fix, per-Host key endpoint and well-knowns, inbound verification with the addressed name, self-exclusion everywhere, the "any of our names in the room" helper | With one name, the full test suite passes unchanged. With two names, each serves its own keys |
 | 1 (done) | Accounts on additional names: registration, login, media URIs, user directory, localpart uniqueness | Users of both names chat in rooms that have no other server |
-| 2 | Outbound identity: per-sender event signing, `origin` through the federation client, per-origin transactions and EDUs, membership handshakes and countersignatures | An additional-name user joins and talks in a room on a separate stock Synapse |
+| 2 (done, untested against a real server) | Outbound identity: per-sender event signing, `origin` through the federation client, per-origin transactions and EDUs, membership handshakes and countersignatures | An additional-name user joins and talks in a room on a separate stock Synapse |
 | 3 | Shared rooms: local join of a second name, inbound dedup and concurrency keys (done), ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
 | 4 | Hardening: LIKE patterns, purge, media retention, run the main test suites with users on an additional name, the purge tool for migrating out | Ready for the live test |
 
@@ -422,3 +422,42 @@ produce no errors.
   deduplicated: a remote addresses each to the recipient's own name.
 - With only one server name configured, none of the deduplication runs.
 - Tests: `MultiDomainInboundCopiesTestCase` in `tests/test_multi_domain.py`.
+
+### Phase 2: outbound identity
+
+- **Which name a request is made as.** `MatrixFederationHttpClient` signs
+  each request as the origin captured when the request is created, from a
+  context variable set with `federation_origin(name)`
+  (`synapse/http/matrixfederationclient.py`); unset means the primary. A
+  name that is not ours raises instead of signing. A context variable rather
+  than a parameter keeps the change to the dozens of request methods and
+  their callers at zero: the call sites that know the name set it once.
+- **Transactions.** `TransactionManager.send_new_transaction` sends a batch
+  as one transaction per origin, one after another (a single transaction,
+  exactly as stock, when everything has one origin). PDUs keep their order:
+  the batch is cut wherever the origin changes. A PDU's origin is its
+  sender's name, or for a relayed event of a remote sender, the name recorded
+  in `send_on_behalf_of`. If any transaction fails, the whole batch is
+  retried; the remote recognises what it already has.
+- **EDUs.** Every EDU carries the name of the user it concerns: typing (via
+  `build_and_send_edu(origin=...)`), receipts and presence (split per name
+  when a pending batch mixes users), device list and signing key updates
+  (their `user_id`), to-device messages (their `sender`). The device-list and
+  to-device outbox cursors are unchanged: a batch is read per destination and
+  the cursor advances only after all its transactions succeeded.
+- **Membership.** `make_membership_event` (make_join/leave/knock) is
+  requested as, and the returned event signed by, the joining user's name;
+  `send_join`, `send_leave`, `send_knock` and `send_invite` are sent as the
+  event sender's name (decorator `as_server_name_of`).
+- **Room-scoped requests** (backfill, `/state`, `/state_ids`, `/event_auth`,
+  `/get_missing_events`, timestamp-to-event, hierarchy, complexity, and
+  everything done while processing an incoming event or backfilling) are made
+  as a name of ours joined to the room: the primary if it is, else another
+  (decorator `as_local_name_in_room`). An origin set further out wins.
+- **Countersignatures**: restricted-join authorisation as the authorising
+  user's name; incoming invites as the invitee's name; third-party invite
+  exchanges sent on behalf of the invitee's name.
+- **IDs**: new room IDs (room versions with a domain in the ID) and aliases
+  created with a room carry the creator's name.
+- Still the primary: profile, directory and key queries over federation, and
+  `get_pdu` outside a room context.

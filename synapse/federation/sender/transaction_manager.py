@@ -27,6 +27,7 @@ from synapse.api.errors import HttpResponseException
 from synapse.events import EventBase
 from synapse.federation.persistence import TransactionActions
 from synapse.federation.units import Edu, Transaction, serialize_and_filter_pdus
+from synapse.http.matrixfederationclient import federation_origin
 from synapse.logging.opentracing import (
     extract_text_map,
     set_tag,
@@ -36,7 +37,7 @@ from synapse.logging.opentracing import (
 )
 from synapse.metrics import SERVER_NAME_LABEL
 from synapse.module_api.callbacks.federation import FederatedEventDeliveryMethod
-from synapse.types import JsonDict
+from synapse.types import JsonDict, get_domain_from_id
 from synapse.util.json import json_decoder
 from synapse.util.metrics import measure_func
 
@@ -61,6 +62,7 @@ class TransactionManager:
 
     def __init__(self, hs: "synapse.server.HomeServer"):
         self.server_name = hs.hostname  # nb must be called this for @measure_func
+        self._hostnames = hs.hostnames
         self.clock = hs.get_clock()  # nb must be called this for @measure_func
         self._store = hs.get_datastores().main
         self._transaction_actions = TransactionActions(self._store)
@@ -92,7 +94,65 @@ class TransactionManager:
             destination: The destination to send to (e.g. 'example.org')
             pdus: In-order list of PDUs to send
             edus: List of EDUs to send
+
+        SynACK: a transaction has a single origin, and remote servers reject EDUs
+        whose origin is not the domain of the user they concern. So the PDUs and
+        EDUs are sent as one transaction per origin (which of our server names
+        they belong to), one after another; with a single origin, as one
+        transaction exactly as in stock Synapse. PDUs keep their order: the
+        batch is cut wherever the origin changes. If any transaction fails, the
+        exception propagates and the caller retries the whole batch; the remote
+        recognises what it already has.
         """
+        batches = self._split_by_origin(pdus, edus)
+        for origin, batch_pdus, batch_edus in batches:
+            await self._send_new_transaction_as(
+                origin, destination, batch_pdus, batch_edus
+            )
+
+    def _origin_of(self, server_name: str) -> str:
+        return server_name if server_name in self._hostnames else self.server_name
+
+    def _split_by_origin(
+        self, pdus: list[EventBase], edus: list[Edu]
+    ) -> list[tuple[str, list[EventBase], list[Edu]]]:
+        """SynACK: split a batch into per-origin transactions (see above)."""
+        if len(self._hostnames) == 1:
+            return [(self.server_name, pdus, edus)]
+
+        batches: list[tuple[str, list[EventBase], list[Edu]]] = []
+        for pdu in pdus:
+            # Our own events go as their sender's name; events of remote senders
+            # that we relay (e.g. third-party invite exchanges) as the name
+            # recorded for them, else the primary.
+            sender_server_name = get_domain_from_id(pdu.sender)
+            if sender_server_name not in self._hostnames:
+                sender_server_name = (
+                    pdu.internal_metadata.send_on_behalf_of or self.server_name
+                )
+            origin = self._origin_of(sender_server_name)
+            if batches and batches[-1][0] == origin:
+                batches[-1][1].append(pdu)
+            else:
+                batches.append((origin, [pdu], []))
+        for edu in edus:
+            origin = self._origin_of(edu.origin)
+            for batch in batches:
+                if batch[0] == origin:
+                    batch[2].append(edu)
+                    break
+            else:
+                batches.append((origin, [], [edu]))
+        return batches
+
+    async def _send_new_transaction_as(
+        self,
+        origin: str,
+        destination: str,
+        pdus: list[EventBase],
+        edus: list[Edu],
+    ) -> None:
+        """Send one transaction as `origin` (one of our server names)."""
 
         if self._is_shutdown:
             logger.warning(
@@ -131,7 +191,7 @@ class TransactionManager:
             transaction = Transaction(
                 origin_server_ts=int(self.clock.time_msec()),
                 transaction_id=txn_id,
-                origin=self.server_name,
+                origin=origin,
                 destination=destination,
                 pdus=serialize_and_filter_pdus(pdus),
                 edus=[edu.get_dict() for edu in edus],
@@ -181,9 +241,10 @@ class TransactionManager:
                 return data
 
             try:
-                response = await self._transport_layer.send_transaction(
-                    transaction, json_data_cb
-                )
+                with federation_origin(origin):
+                    response = await self._transport_layer.send_transaction(
+                        transaction, json_data_cb
+                    )
             except HttpResponseException as e:
                 code = e.code
 

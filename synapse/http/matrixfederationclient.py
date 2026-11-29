@@ -20,6 +20,8 @@
 #
 import abc
 import codecs
+import contextlib
+import contextvars
 import logging
 import random
 import sys
@@ -32,6 +34,7 @@ from typing import (
     BinaryIO,
     Callable,
     Generic,
+    Iterator,
     Literal,
     Optional,
     TextIO,
@@ -138,6 +141,37 @@ class ByteParser(ByteWriteable, Generic[T], abc.ABC):
         """
 
 
+# SynACK: which of our server names outgoing federation requests are made as
+# (MULTI_DOMAIN.md). Set with `federation_origin()` around the code that acts
+# for a user, event or room; unset means the primary name, as in stock Synapse.
+_federation_origin: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "synack_federation_origin", default=None
+)
+
+
+@contextlib.contextmanager
+def federation_origin(origin: str | None) -> Iterator[None]:
+    """SynACK: make the federation requests started inside this block as `origin`.
+
+    `None` keeps whatever is in effect (by default the primary name). A request
+    captures the origin when it is created, so retries and anything else done
+    later for it use the same origin.
+    """
+    if origin is None:
+        yield
+        return
+    token = _federation_origin.set(origin)
+    try:
+        yield
+    finally:
+        _federation_origin.reset(token)
+
+
+def current_federation_origin() -> str | None:
+    """SynACK: the origin set by an enclosing `federation_origin()`, if any."""
+    return _federation_origin.get()
+
+
 @attr.s(slots=True, frozen=True, auto_attribs=True)
 class MatrixFederationRequest:
     method: str
@@ -170,6 +204,11 @@ class MatrixFederationRequest:
 
     uri: bytes = b""
     """The URI of this request, usually generated from the above information.
+    """
+
+    origin: str | None = attr.ib(factory=current_federation_origin)
+    """SynACK: which of our server names to make the request as; None for the
+    primary. Captured from `federation_origin()` when the request is created.
     """
 
     _generate_uri: bool = True
@@ -689,7 +728,11 @@ class MatrixFederationHttpClient:
                     if json:
                         headers_dict[b"Content-Type"] = [b"application/json"]
                         auth_headers = self.build_auth_headers(
-                            destination_bytes, method_bytes, url_to_sign_bytes, json
+                            destination_bytes,
+                            method_bytes,
+                            url_to_sign_bytes,
+                            json,
+                            origin=request.origin,
                         )
                         data = encode_canonical_json(json)
                         producer: Optional[IBodyProducer] = QuieterFileBodyProducer(
@@ -698,7 +741,10 @@ class MatrixFederationHttpClient:
                     else:
                         producer = None
                         auth_headers = self.build_auth_headers(
-                            destination_bytes, method_bytes, url_to_sign_bytes
+                            destination_bytes,
+                            method_bytes,
+                            url_to_sign_bytes,
+                            origin=request.origin,
                         )
 
                     headers_dict[b"Authorization"] = auth_headers
@@ -909,6 +955,7 @@ class MatrixFederationHttpClient:
         url_bytes: bytes,
         content: JsonDict | None = None,
         destination_is: bytes | None = None,
+        origin: str | None = None,
     ) -> list[bytes]:
         """
         Builds the Authorization headers for a federation request
@@ -921,6 +968,8 @@ class MatrixFederationHttpClient:
             content: The body of the request
             destination_is: As 'destination', but if the destination is an
                 identity server
+            origin: SynACK: which of our server names to sign as. Defaults to
+                the one set by `federation_origin()`, else the primary.
 
         Returns:
             A list of headers to be added as "Authorization:" headers
@@ -931,10 +980,15 @@ class MatrixFederationHttpClient:
                 "must be a nonempty bytestring."
             )
 
+        if origin is None:
+            origin = current_federation_origin() or self.server_name
+        # Raises KeyError for a name that is not ours: never sign as a stranger.
+        signing_key = self.hs.get_signing_key(origin)
+
         request: JsonDict = {
             "method": method.decode("ascii"),
             "uri": url_bytes.decode("ascii"),
-            "origin": self.server_name,
+            "origin": origin,
         }
 
         if destination is not None:
@@ -946,16 +1000,16 @@ class MatrixFederationHttpClient:
         if content is not None:
             request["content"] = content
 
-        request = sign_json(request, self.server_name, self.signing_key)
+        request = sign_json(request, origin, signing_key)
 
         auth_headers = []
 
-        for key, sig in request["signatures"][self.server_name].items():
+        for key, sig in request["signatures"][origin].items():
             auth_headers.append(
                 (
                     'X-Matrix origin="%s",key="%s",sig="%s",destination="%s"'
                     % (
-                        self.server_name,
+                        origin,
                         key,
                         sig,
                         request.get("destination") or request["destination_is"],

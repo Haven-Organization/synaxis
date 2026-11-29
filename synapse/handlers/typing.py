@@ -39,6 +39,7 @@ from synapse.types import (
     StrCollection,
     StreamKeyType,
     UserID,
+    get_domain_from_id,
     is_compliant_user_id,
 )
 from synapse.util.caches.stream_change_cache import StreamChangeCache
@@ -195,6 +196,8 @@ class FollowerTypingHandler:
                             "typing": typing,
                         },
                         key=member,
+                        # SynACK: from the typing user's own server name
+                        origin=get_domain_from_id(member.user_id),
                     )
         except Exception:
             logger.exception("Error pushing typing notif to remotes")

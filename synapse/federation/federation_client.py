@@ -68,7 +68,9 @@ from synapse.federation.federation_base import (
     parse_events_from_pdu_json,
 )
 from synapse.federation.transport.client import SendJoinResponse
+from synapse.handlers.multi_domain import as_local_name_in_room, as_server_name_of
 from synapse.http.client import is_unknown_endpoint
+from synapse.http.matrixfederationclient import current_federation_origin
 from synapse.http.types import QueryParams
 from synapse.logging.opentracing import SynapseTags, log_kv, set_tag, tag_args, trace
 from synapse.metrics import SERVER_NAME_LABEL
@@ -340,6 +342,7 @@ class FederationClient(FederationBase):
 
     @trace
     @tag_args
+    @as_local_name_in_room
     async def backfill(
         self, dest: str, room_id: str, limit: int, extremities: Collection[str]
     ) -> list[EventBase] | None:
@@ -601,6 +604,7 @@ class FederationClient(FederationBase):
 
     @trace
     @tag_args
+    @as_local_name_in_room
     async def get_room_state_ids(
         self, destination: str, room_id: str, event_id: str
     ) -> tuple[list[str], list[str]]:
@@ -646,6 +650,7 @@ class FederationClient(FederationBase):
 
     @trace
     @tag_args
+    @as_local_name_in_room
     async def get_room_state(
         self,
         destination: str,
@@ -854,6 +859,7 @@ class FederationClient(FederationBase):
 
         return res
 
+    @as_local_name_in_room
     async def get_event_auth(
         self, destination: str, room_id: str, event_id: str
     ) -> list[EventBase]:
@@ -982,6 +988,7 @@ class FederationClient(FederationBase):
 
         raise SynapseError(502, f"Failed to {description} via any server")
 
+    @as_server_name_of("user_id")
     async def make_membership_event(
         self,
         destinations: Iterable[str],
@@ -1062,10 +1069,13 @@ class FederationClient(FederationBase):
             # The protoevent received over the JSON wire may not have all
             # the required fields. Lets just gloss over that because
             # there's some we never care about
+            # SynACK: signed by the joining user's server name (set by the
+            # decorator above), which must match the event's sender.
+            origin = current_federation_origin() or self.server_name
             ev = builder.create_local_event_from_event_dict(
                 self._clock,
-                self.server_name,
-                self.signing_key,
+                origin,
+                self.hs.get_signing_key(origin),
                 room_version=room_version,
                 event_dict=pdu_dict,
             )
@@ -1087,6 +1097,7 @@ class FederationClient(FederationBase):
             failover_errcodes=failover_errcodes,
         )
 
+    @as_server_name_of("pdu", lambda pdu: pdu.sender)
     async def send_join(
         self,
         destinations: Iterable[str],
@@ -1355,6 +1366,7 @@ class FederationClient(FederationBase):
             content=pdu.get_pdu_json(time_now),
         )
 
+    @as_server_name_of("pdu", lambda pdu: pdu.sender)
     async def send_invite(
         self,
         destination: str,
@@ -1532,6 +1544,7 @@ class FederationClient(FederationBase):
                 raise err
         return content
 
+    @as_server_name_of("pdu", lambda pdu: pdu.sender)
     async def send_leave(self, destinations: Iterable[str], pdu: EventBase) -> None:
         """Sends a leave event to one of a list of homeservers.
 
@@ -1588,6 +1601,7 @@ class FederationClient(FederationBase):
         # content.
         return resp[1]
 
+    @as_server_name_of("pdu", lambda pdu: pdu.sender)
     async def send_knock(self, destinations: list[str], pdu: EventBase) -> JsonDict:
         """Attempts to send a knock event to a given list of servers. Iterates
         through the list until one attempt succeeds.
@@ -1684,6 +1698,7 @@ class FederationClient(FederationBase):
             third_party_instance_id=third_party_instance_id,
         )
 
+    @as_local_name_in_room
     async def get_missing_events(
         self,
         destination: str,
@@ -1766,6 +1781,7 @@ class FederationClient(FederationBase):
 
         raise RuntimeError("Failed to send to any server.")
 
+    @as_local_name_in_room
     async def get_room_complexity(
         self, destination: str, room_id: str
     ) -> JsonDict | None:
@@ -1802,6 +1818,7 @@ class FederationClient(FederationBase):
         # server doesn't give it to us.
         return None
 
+    @as_local_name_in_room
     async def get_room_hierarchy(
         self,
         destinations: Iterable[str],
@@ -1909,6 +1926,7 @@ class FederationClient(FederationBase):
         self._get_room_hierarchy_cache[(room_id, suggested_only)] = result
         return result
 
+    @as_local_name_in_room
     async def timestamp_to_event(
         self,
         *,

@@ -77,6 +77,7 @@ from synapse.federation.federation_base import (
     event_from_pdu_json,
 )
 from synapse.federation.federation_client import InvalidResponseError
+from synapse.handlers.multi_domain import as_local_name_in_room
 from synapse.handlers.pagination import PURGE_PAGINATION_LOCK_NAME
 from synapse.http.servlet import assert_params_in_dict
 from synapse.logging.context import nested_logging_context
@@ -235,6 +236,7 @@ class FederationHandler:
 
     @trace
     @tag_args
+    @as_local_name_in_room
     async def maybe_backfill(
         self, room_id: str, current_depth: int, limit: int, record_time: bool = True
     ) -> bool:
@@ -1621,12 +1623,14 @@ class FederationHandler:
         event.internal_metadata.outlier = True
         event.internal_metadata.out_of_band_membership = True
 
+        # SynACK: co-signed by the invitee's server name (MULTI_DOMAIN.md)
+        invitee_server_name = get_domain_from_id(event.state_key)
         event.signatures.update(
             compute_event_signature(
                 room_version,
                 event.get_pdu_json(),
-                self.hs.hostname,
-                self.hs.signing_key,
+                invitee_server_name,
+                self.hs.get_signing_key(invitee_server_name),
             )
         )
 
@@ -2072,7 +2076,13 @@ class FederationHandler:
 
                     # We need to tell the transaction queue to send this out, even
                     # though the sender isn't a local user.
-                    event.internal_metadata.send_on_behalf_of = self.hs.hostname
+                    # SynACK: as the server name of the invited (local) user
+                    invitee_server_name = get_domain_from_id(event.state_key)
+                    event.internal_metadata.send_on_behalf_of = (
+                        invitee_server_name
+                        if self.hs.is_mine_server_name(invitee_server_name)
+                        else self.hs.hostname
+                    )
 
                     try:
                         validate_event_for_room_version(event)

@@ -21,14 +21,20 @@ So this module makes the problem loud:
   none of our names.
 """
 
+import functools
+import inspect
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar, cast
 
 import attr
 from signedjson.key import encode_verify_key_base64, get_verify_key
 
+from synapse.http.matrixfederationclient import (
+    current_federation_origin,
+    federation_origin,
+)
 from synapse.metrics.background_process_metrics import wrap_as_background_process
-from synapse.types import JsonDict
+from synapse.types import JsonDict, get_domain_from_id
 from synapse.util.duration import Duration
 
 if TYPE_CHECKING:
@@ -41,6 +47,78 @@ CHECK_DELAY = Duration(seconds=30)
 CHECK_INTERVAL = Duration(hours=6)
 # How often the same unknown host is warned about.
 UNKNOWN_HOST_WARN_INTERVAL_MS = 10 * 60 * 1000
+
+
+F = TypeVar("F", bound=Callable[..., Awaitable[Any]])
+
+
+def as_local_name_in_room(
+    func: F | None = None,
+    *,
+    argument: str = "room_id",
+    room_id_of: Callable[[Any], str] = lambda value: value,
+) -> Any:
+    """SynACK: make the federation requests of a room-scoped method as one of our
+    server names that is joined to the room.
+
+    Remote servers answer requests about a room (history, state, missing events)
+    only for servers in the room, and filter what they return by the requesting
+    server. With several names, the primary may not be in the room at all.
+
+    Use as `@as_local_name_in_room` on a method taking `room_id`, or as
+    `@as_local_name_in_room(argument=..., room_id_of=...)` to take the room from
+    another argument. The method must be on an object with an `hs` attribute.
+    An origin already set by an enclosing `federation_origin()` (e.g. while
+    joining as a particular name) wins.
+    """
+
+    def decorator(func: F) -> F:
+        signature = inspect.signature(func)
+
+        @functools.wraps(func)
+        async def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+            hs: "HomeServer" = self.hs
+            if len(hs.hostnames) == 1 or current_federation_origin() is not None:
+                return await func(self, *args, **kwargs)
+            value = signature.bind(self, *args, **kwargs).arguments[argument]
+            room_id = room_id_of(value)
+            origin = await hs.get_multi_domain_handler().server_name_for_room(room_id)
+            with federation_origin(origin):
+                return await func(self, *args, **kwargs)
+
+        return cast(F, wrapper)
+
+    return decorator(func) if func is not None else decorator
+
+
+def as_server_name_of(
+    argument: str, user_id_of: Callable[[Any], str] = lambda value: value
+) -> Callable[[F], F]:
+    """SynACK: make the federation requests of a method as the server name of a
+    user, e.g. the user joining a room or the sender of an event.
+
+    `argument` names the method's argument to take the user from, and
+    `user_id_of` gets the user ID from its value. A user that is not one of ours
+    leaves the origin as it is. The decorated method must be on an object with
+    an `hs` attribute.
+    """
+
+    def decorator(func: F) -> F:
+        signature = inspect.signature(func)
+
+        @functools.wraps(func)
+        async def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+            hs: "HomeServer" = self.hs
+            if len(hs.hostnames) == 1:
+                return await func(self, *args, **kwargs)
+            value = signature.bind(self, *args, **kwargs).arguments[argument]
+            origin = get_domain_from_id(user_id_of(value))
+            with federation_origin(origin if hs.is_mine_server_name(origin) else None):
+                return await func(self, *args, **kwargs)
+
+        return cast(F, wrapper)
+
+    return decorator
 
 
 @attr.s(slots=True, auto_attribs=True)
@@ -77,6 +155,20 @@ class MultiDomainHandler:
                 )
             if hs.config.worker.run_background_tasks:
                 self._clock.call_later(CHECK_DELAY, self._start_checks)
+
+    async def server_name_for_room(self, room_id: str) -> str | None:
+        """Which of our server names to act as for `room_id`: the primary if it
+        is joined (returned as None, meaning "the default"), else another of our
+        names that is joined, else None."""
+        if not self.enabled:
+            return None
+        store = self.hs.get_datastores().main
+        if await store.is_host_joined(room_id, self.hs.hostname):
+            return None
+        for name in sorted(self.hs.hostnames - {self.hs.hostname}):
+            if await store.is_host_joined(room_id, name):
+                return name
+        return None
 
     def _start_checks(self) -> None:
         self._clock.looping_call_now(self.check_all, CHECK_INTERVAL)

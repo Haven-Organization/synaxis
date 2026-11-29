@@ -7,6 +7,8 @@
 
 """SynACK: one deployment serving several server names (MULTI_DOMAIN.md)."""
 
+from typing import Callable
+
 import canonicaljson
 import signedjson.key
 import signedjson.sign
@@ -20,11 +22,21 @@ from twisted.web.resource import Resource
 
 from synapse.api.constants import APP_SERVICE_REGISTRATION_TYPE, EduTypes
 from synapse.api.errors import SynapseError
+from synapse.api.room_versions import KNOWN_ROOM_VERSIONS
 from synapse.appservice import ApplicationService
 from synapse.config._base import ConfigError
 from synapse.config.homeserver import HomeServerConfig
 from synapse.crypto.keyring import VerifyJsonRequest
-from synapse.events import EventBase
+from synapse.events import EventBase, make_event_from_dict
+from synapse.events.utils import prune_event
+from synapse.federation.sender.per_destination_queue import PerDestinationQueue
+from synapse.federation.sender.transaction_manager import TransactionManager
+from synapse.federation.units import Edu, Transaction
+from synapse.http.matrixfederationclient import (
+    MatrixFederationRequest,
+    current_federation_origin,
+    federation_origin,
+)
 from synapse.logging.context import make_deferred_yieldable
 from synapse.rest import admin
 from synapse.rest.client import login, media, register, room, user_directory
@@ -32,7 +44,7 @@ from synapse.rest.key.v2 import KeyResource
 from synapse.rest.key.v2.local_key_resource import LocalKey
 from synapse.rest.well_known import well_known_resource
 from synapse.server import HomeServer
-from synapse.types import JsonDict, UserID, get_domain_from_id
+from synapse.types import JsonDict, RoomAlias, UserID, get_domain_from_id
 from synapse.util.clock import Clock
 from synapse.util.duration import Duration
 
@@ -711,7 +723,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
         async def no_check() -> None:
             pass
 
-        hs.get_multi_domain_handler().check_all = no_check  # type: ignore[method-assign]
+        hs.get_multi_domain_handler().check_all = no_check  # type: ignore[method-assign,assignment]
         self.fed_server = hs.get_federation_server()
         self.edus: list[tuple[str, JsonDict]] = []
 
@@ -886,3 +898,314 @@ class SingleDomainInboundIsStockTestCase(unittest.HomeserverTestCase):
     def test_no_deduplication_without_additional_names(self) -> None:
         fed_server = self.hs.get_federation_server()
         self.assertFalse(fed_server._dedupe_copies)
+
+
+class MultiDomainOutboundTestCase(unittest.FederatingHomeserverTestCase):
+    """Phase 2: outgoing federation acts as the right one of our names."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        self.second_key = _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        super().prepare(reactor, clock, hs)
+        self.client = hs.get_federation_http_client()
+
+    def _signed_origin(self, headers: list[bytes]) -> str:
+        params = dict(
+            part.split("=", 1)
+            for part in headers[0].decode().removeprefix("X-Matrix ").split(",")
+        )
+        return params["origin"].strip('"')
+
+    def test_requests_signed_as_acting_name(self) -> None:
+        def sign() -> list[bytes]:
+            return self.client.build_auth_headers(b"remote.example", b"GET", b"/x")
+
+        self.assertEqual(self._signed_origin(sign()), PRIMARY)
+        with federation_origin(SECOND):
+            headers = sign()
+        self.assertEqual(self._signed_origin(headers), SECOND)
+        # ... and the signature verifies with the second name's key
+        sig = headers[0].decode().split('sig="')[1].split('"')[0]
+        signedjson.sign.verify_signed_json(
+            {
+                "method": "GET",
+                "uri": "/x",
+                "origin": SECOND,
+                "destination": "remote.example",
+                "signatures": {SECOND: {f"ed25519:{self.second_key.version}": sig}},
+            },
+            SECOND,
+            get_verify_key(self.second_key),
+        )
+        # Never sign as a name that is not ours
+        with federation_origin("stranger.example"):
+            with self.assertRaises(KeyError):
+                sign()
+
+    def test_origin_is_captured_across_awaits(self) -> None:
+        async def make_request_later() -> MatrixFederationRequest:
+            await self.clock.sleep(Duration(seconds=1))
+            return MatrixFederationRequest(
+                method="GET", destination="remote.example", path="/x"
+            )
+
+        async def outer() -> MatrixFederationRequest:
+            with federation_origin(SECOND):
+                return await make_request_later()
+
+        d = defer.ensureDeferred(outer())
+        self.reactor.advance(2)
+        request = self.get_success(d)
+        self.assertEqual(request.origin, SECOND)
+        self.assertIsNone(current_federation_origin())
+
+    def _make_pdu(self, sender: str) -> EventBase:
+        return make_event_from_dict(
+            {
+                "room_id": "!room:test",
+                "type": "m.room.message",
+                "sender": sender,
+                "content": {"body": sender},
+                "origin_server_ts": 1,
+                "depth": 1,
+                "prev_events": [],
+                "auth_events": [],
+                "hashes": {"sha256": "x"},
+                "signatures": {},
+            },
+            KNOWN_ROOM_VERSIONS["10"],
+        )
+
+    def test_transactions_split_by_origin(self) -> None:
+        manager = TransactionManager(self.hs)
+        sent: list[tuple[str, str | None, list[str], list[str]]] = []
+
+        async def send_transaction(
+            transaction: Transaction, json_data_callback: Callable[[], JsonDict]
+        ) -> JsonDict:
+            data = json_data_callback()
+            sent.append(
+                (
+                    transaction.origin,
+                    current_federation_origin(),
+                    [p["sender"] for p in data.get("pdus", [])],
+                    [e["edu_type"] for e in data.get("edus", [])],
+                )
+            )
+            return {"pdus": {}}
+
+        manager._transport_layer.send_transaction = send_transaction  # type: ignore[method-assign,assignment]
+
+        a, b = f"@a:{PRIMARY}", f"@b:{SECOND}"
+        pdus = [
+            self._make_pdu(a),
+            self._make_pdu(a),
+            self._make_pdu(b),
+            self._make_pdu(a),
+        ]
+        edus = [
+            Edu(
+                origin=SECOND,
+                destination="remote.example",
+                edu_type="b.edu",
+                content={},
+            ),
+            Edu(
+                origin=PRIMARY,
+                destination="remote.example",
+                edu_type="a.edu",
+                content={},
+            ),
+        ]
+        self.get_success(manager.send_new_transaction("remote.example", pdus, edus))
+        # Order of PDUs kept; each origin's EDUs ride with its first batch; each
+        # transaction is sent (and signed) as its origin.
+        self.assertEqual(
+            sent,
+            [
+                (PRIMARY, PRIMARY, [a, a], ["a.edu"]),
+                (SECOND, SECOND, [b], ["b.edu"]),
+                (PRIMARY, PRIMARY, [a], []),
+            ],
+        )
+
+    def test_queue_edus_carry_their_users_name(self) -> None:
+        queue = PerDestinationQueue(
+            self.hs, TransactionManager(self.hs), "remote.example"
+        )
+        content = {
+            "!r:x": {
+                "m.read": {
+                    f"@a:{PRIMARY}": {"event_ids": ["$1"]},
+                    f"@b:{SECOND}": {"event_ids": ["$2"]},
+                }
+            }
+        }
+        split = queue._split_receipts_by_origin(content)
+        self.assertEqual(set(split), {PRIMARY, SECOND})
+        self.assertEqual(list(split[SECOND]["!r:x"]["m.read"]), [f"@b:{SECOND}"])
+        self.assertEqual(queue._origin_for_user(f"@b:{SECOND}"), SECOND)
+        self.assertEqual(queue._origin_for_user("@x:remote.example"), PRIMARY)
+        self.assertEqual(queue._origin_for_user("not-a-user-id"), PRIMARY)
+
+    def test_make_and_send_join_as_the_joining_users_name(self) -> None:
+        fed_client = self.hs.get_federation_client()
+        seen: dict[str, str | None] = {}
+
+        async def make_membership_event(
+            destination: str,
+            room_id: str,
+            user_id: str,
+            membership: str,
+            params: object,
+        ) -> JsonDict:
+            seen["make"] = current_federation_origin()
+            return {
+                "room_version": "10",
+                "event": {
+                    "room_id": room_id,
+                    "type": "m.room.member",
+                    "state_key": user_id,
+                    "sender": user_id,
+                    "content": {"membership": "join"},
+                    "origin_server_ts": 1,
+                    "depth": 2,
+                    "prev_events": [],
+                    "auth_events": [],
+                },
+            }
+
+        fed_client.transport_layer.make_membership_event = make_membership_event  # type: ignore[method-assign]
+        _, event, _ = self.get_success(
+            fed_client.make_membership_event(
+                ["remote.example"],
+                "!room:remote.example",
+                f"@bob:{SECOND}",
+                "join",
+                {},
+                None,
+            )
+        )
+        self.assertEqual(seen["make"], SECOND)
+        self.assertIn(SECOND, event.signatures)
+        self.assertEqual(len(event.signatures), 1)
+
+        async def send_join_v2(*args: object, **kwargs: object) -> object:
+            seen["send"] = current_federation_origin()
+            raise SynapseError(400, "stop here")
+
+        fed_client.transport_layer.send_join_v2 = send_join_v2  # type: ignore[method-assign,assignment]
+        self.get_failure(
+            fed_client.send_join(["remote.example"], event, KNOWN_ROOM_VERSIONS["10"]),
+            SynapseError,
+        )
+        self.assertEqual(seen["send"], SECOND)
+
+    def test_room_requests_as_a_name_in_the_room(self) -> None:
+        fed_client = self.hs.get_federation_client()
+        seen: list[str | None] = []
+
+        async def get_room_state_ids(
+            destination: str, room_id: str, event_id: str
+        ) -> JsonDict:
+            seen.append(current_federation_origin())
+            raise SynapseError(400, "stop here")
+
+        fed_client.transport_layer.get_room_state_ids = get_room_state_ids  # type: ignore[method-assign]
+
+        bob = self.register_user("bob", "pass")
+        bob_room = self.helper.create_room_as(bob, tok=self.login("bob", "pass"))
+        # bob is on the primary here; make one room where only the second name is
+        alice_id = f"@alice:{SECOND}"
+        self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart="alice", password_hash=None, server_name=SECOND
+            )
+        )
+        alice_tok = self.get_success(
+            self.hs.get_auth_handler().create_access_token_for_user_id(
+                alice_id, device_id=None, valid_until_ms=None
+            )
+        )
+        alice_room = self.helper.create_room_as(alice_id, tok=alice_tok)
+
+        for room_id in (bob_room, alice_room):
+            self.get_failure(
+                fed_client.get_room_state_ids("remote.example", room_id, "$e"),
+                SynapseError,
+            )
+        self.assertEqual(seen, [None, SECOND])
+
+    def test_room_ids_and_aliases_on_creators_name(self) -> None:
+        alice_id = f"@alice:{SECOND}"
+        self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart="alice", password_hash=None, server_name=SECOND
+            )
+        )
+        tok = self.get_success(
+            self.hs.get_auth_handler().create_access_token_for_user_id(
+                alice_id, device_id=None, valid_until_ms=None
+            )
+        )
+        room_id = self.helper.create_room_as(
+            alice_id,
+            tok=tok,
+            room_version="10",
+            extra_content={"room_alias_name": "hangout"},
+        )
+        self.assertTrue(room_id.endswith(f":{SECOND}"), room_id)
+        mapping = self.get_success(
+            self.hs.get_datastores().main.get_association_from_room_alias(
+                RoomAlias.from_string(f"#hangout:{SECOND}")
+            )
+        )
+        assert mapping is not None
+        self.assertEqual(mapping.room_id, room_id)
+
+    def test_invite_countersigned_by_invitees_name(self) -> None:
+        self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart="bob2", password_hash=None, server_name=SECOND
+            )
+        )
+        room_version = KNOWN_ROOM_VERSIONS["10"]
+        event_dict = self.add_hashes_and_signatures_from_other_server(
+            {
+                "room_id": f"!room:{self.OTHER_SERVER_NAME}",
+                "type": "m.room.member",
+                "sender": f"@inviter:{self.OTHER_SERVER_NAME}",
+                "state_key": f"@bob2:{SECOND}",
+                "content": {"membership": "invite"},
+                "origin_server_ts": self.clock.time_msec(),
+                "depth": 10,
+                "prev_events": [],
+                "auth_events": [],
+                "origin": self.OTHER_SERVER_NAME,
+            },
+            room_version,
+        )
+        event = make_event_from_dict(event_dict, room_version)
+        signed = self.get_success(
+            self.hs.get_federation_handler().on_invite_request(
+                origin=self.OTHER_SERVER_NAME, event=event, room_version=room_version
+            )
+        )
+        self.assertIn(SECOND, signed.signatures)
+        self.assertNotIn(PRIMARY, signed.signatures)
+        signedjson.sign.verify_signed_json(
+            prune_event(signed).get_pdu_json(), SECOND, get_verify_key(self.second_key)
+        )

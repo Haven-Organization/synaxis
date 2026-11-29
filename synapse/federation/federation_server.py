@@ -1301,12 +1301,14 @@ class FederationServer(FederationBase):
                     f"Cannot authorise membership event for {authorising_server}. We can only authorise requests from our own homeserver",
                 )
 
+            # SynACK: co-signed by the authorising user's server name, which is
+            # the signature remote servers look for (MULTI_DOMAIN.md).
             event.signatures.update(
                 compute_event_signature(
                     room_version,
                     event.get_pdu_json(),
-                    self.hs.hostname,
-                    self.hs.signing_key,
+                    authorising_server,
+                    self.hs.get_signing_key(authorising_server),
                 )
             )
 

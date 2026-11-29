@@ -69,6 +69,7 @@ from synapse.events.snapshot import (
     UnpersistedEventContextBase,
 )
 from synapse.federation.federation_client import InvalidResponseError, PulledPduInfo
+from synapse.handlers.multi_domain import as_local_name_in_room
 from synapse.logging.context import nested_logging_context
 from synapse.logging.opentracing import (
     SynapseTags,
@@ -192,6 +193,7 @@ class FederationEventHandler:
 
         self._room_pdu_linearizer = Linearizer(name="fed_room_pdu", clock=self._clock)
 
+    @as_local_name_in_room(argument="pdu", room_id_of=lambda pdu: pdu.room_id)
     async def on_receive_pdu(self, origin: str, pdu: EventBase) -> None:
         """Process a PDU received via a federation /send/ transaction
 
@@ -753,6 +755,7 @@ class FederationEventHandler:
             self._notifier.notify_replication()
 
     @trace
+    @as_local_name_in_room
     async def backfill(
         self, dest: str, room_id: str, limit: int, extremities: StrCollection
     ) -> None:
@@ -1702,6 +1705,7 @@ class FederationEventHandler:
         except Exception:
             logger.exception("Failed to resync device for %s", sender)
 
+    @as_local_name_in_room
     async def backfill_event_id(
         self, destinations: StrCollection, room_id: str, event_id: str
     ) -> PulledPduInfo:

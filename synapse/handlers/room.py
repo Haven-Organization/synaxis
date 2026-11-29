@@ -92,6 +92,7 @@ from synapse.types import (
     StreamToken,
     UserID,
     create_requester,
+    get_domain_from_id,
 )
 from synapse.types.handlers import ShutdownRoomParams, ShutdownRoomResponse
 from synapse.types.state import StateFilter
@@ -272,7 +273,7 @@ class RoomCreationHandler:
             (create_event, _) = creation_event_with_context
             new_room_id = create_event.room_id
         else:
-            new_room_id = self._generate_room_id()
+            new_room_id = self._generate_room_id(requester.user.domain)
 
         # Try several times, it could fail with PartialStateConflictError
         # in _upgrade_room, cf comment in except block.
@@ -1176,7 +1177,8 @@ class RoomCreationHandler:
                     "Please note this expects a local part — 'wombat', not '#wombat:example.com'.",
                 )
 
-            room_alias = RoomAlias(config["room_alias_name"], self.hs.hostname)
+            # SynACK: on the creator's server name
+            room_alias = RoomAlias(config["room_alias_name"], requester.user.domain)
             mapping = await self.store.get_association_from_room_alias(room_alias)
 
             if mapping:
@@ -1306,7 +1308,7 @@ class RoomCreationHandler:
                 requester=requester,
                 room_id=room_id,
                 room_alias=room_alias,
-                servers=[self.hs.hostname],
+                servers=[room_alias.domain],
                 check_membership=False,
             )
 
@@ -1959,7 +1961,7 @@ class RoomCreationHandler:
         power_levels_content = {**power_levels_content, "users": users_map}
         return power_levels_content
 
-    def _generate_room_id(self) -> str:
+    def _generate_room_id(self, server_name: str | None = None) -> str:
         """Generates a random room ID.
 
         Room IDs look like "!opaque_id:domain" and are case-sensitive as per the spec
@@ -1976,7 +1978,11 @@ class RoomCreationHandler:
             A random room ID of the form "!opaque_id:domain".
         """
         random_string = stringutils.random_string(18)
-        return RoomIdWithDomain(random_string, self.hs.hostname).to_string()
+        # SynACK: the room ID carries the creator's server name, as event auth
+        # requires for room versions with domains in room IDs.
+        if server_name is None or not self.hs.is_mine_server_name(server_name):
+            server_name = self.hs.hostname
+        return RoomIdWithDomain(random_string, server_name).to_string()
 
     async def _generate_and_create_room_id(
         self,
@@ -1989,7 +1995,7 @@ class RoomCreationHandler:
         attempts = 0
         while attempts < 5:
             try:
-                gen_room_id = self._generate_room_id()
+                gen_room_id = self._generate_room_id(get_domain_from_id(creator_id))
                 await self.store.store_room(
                     room_id=gen_room_id,
                     room_creator_user_id=creator_id,

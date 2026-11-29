@@ -275,6 +275,7 @@ class AbstractFederationSender(metaclass=abc.ABCMeta):
         edu_type: str,
         content: JsonDict,
         key: Hashable | None = None,
+        origin: str | None = None,
     ) -> None:
         """Construct an Edu object, and queue it for sending
 
@@ -1039,6 +1040,7 @@ class FederationSender(AbstractFederationSender):
         edu_type: str,
         content: JsonDict,
         key: Hashable | None = None,
+        origin: str | None = None,
     ) -> None:
         """Construct an Edu object, and queue it for sending
 
@@ -1058,7 +1060,8 @@ class FederationSender(AbstractFederationSender):
             return
 
         edu = Edu(
-            origin=self.server_name,
+            # SynACK: which of our server names the EDU is from (default primary)
+            origin=origin or self.server_name,
             destination=destination,
             edu_type=edu_type,
             content=content,

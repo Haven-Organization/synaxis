@@ -39,6 +39,7 @@ from synapse.api.errors import (
     FederationDeniedError,
     HttpResponseException,
     RequestSendFailed,
+    SynapseError,
 )
 from synapse.api.presence import UserPresenceState
 from synapse.events import EventBase
@@ -49,7 +50,7 @@ from synapse.logging.context import PreserveLoggingContext
 from synapse.logging.opentracing import SynapseTags, set_tag
 from synapse.metrics import SERVER_NAME_LABEL, sent_transactions_counter
 from synapse.replication.tcp.streams._base import StickyEventStreamPosition
-from synapse.types import JsonDict, ReadReceipt, RoomID, unwrap
+from synapse.types import JsonDict, ReadReceipt, RoomID, get_domain_from_id, unwrap
 from synapse.util.retryutils import NotRetryingDestination, get_retry_limiter
 from synapse.visibility import filter_events_for_server
 
@@ -775,18 +776,46 @@ class PerDestinationQueue:
                     self._destination, self._last_successful_stream_ordering
                 )
 
+    def _origin_for_user(self, user_id: str) -> str:
+        """SynACK: the origin for an EDU about `user_id`: its server name if that
+        is one of ours, otherwise the primary (MULTI_DOMAIN.md). Remote servers
+        reject EDUs whose origin is not the domain of the user concerned."""
+        try:
+            server_name = get_domain_from_id(user_id)
+        except SynapseError:
+            return self.server_name
+        return (
+            server_name
+            if self._hs.is_mine_server_name(server_name)
+            else self.server_name
+        )
+
+    def _split_receipts_by_origin(self, content: JsonDict) -> dict[str, JsonDict]:
+        """SynACK: split a receipt EDU's content into one per origin."""
+        split: dict[str, JsonDict] = {}
+        for room_id, receipt_types in content.items():
+            for receipt_type, users in receipt_types.items():
+                for user_id, data in users.items():
+                    split.setdefault(self._origin_for_user(user_id), {}).setdefault(
+                        room_id, {}
+                    ).setdefault(receipt_type, {})[user_id] = data
+        return split
+
     def _get_receipt_edus(self, limit: int) -> Iterable[Edu]:
         if not self._pending_receipt_edus:
             return
 
         # Send at most limit EDUs for receipts.
         for content in self._pending_receipt_edus[:limit]:
-            yield Edu(
-                origin=self.server_name,
-                destination=self._destination,
-                edu_type=EduTypes.RECEIPT,
-                content=content,
-            )
+            for origin, origin_content in self._split_receipts_by_origin(
+                content
+            ).items():
+                yield Edu(
+                    origin=origin,
+                    destination=self._destination,
+                    edu_type=EduTypes.RECEIPT,
+                    content=origin_content,
+                )
         self._pending_receipt_edus = self._pending_receipt_edus[limit:]
 
         # If there are still pending read-receipts, don't reset the pending flush
@@ -808,7 +837,8 @@ class PerDestinationQueue:
         )
         edus = [
             Edu(
-                origin=self.server_name,
+                # SynACK: device list and signing key updates name their user
+                origin=self._origin_for_user(content.get("user_id", "")),
                 destination=self._destination,
                 edu_type=edu_type,
                 content=content,
@@ -835,7 +865,8 @@ class PerDestinationQueue:
 
         edus = [
             Edu(
-                origin=self.server_name,
+                # SynACK: sent as the sender's server name
+                origin=self._origin_for_user(content.get("sender", "")),
                 destination=self._destination,
                 edu_type=EduTypes.DIRECT_TO_DEVICE,
                 content=content,
@@ -958,14 +989,21 @@ class PerDestinationQueue:
                     format_user_presence_state(presence, self._clock.time_msec())
                 )
 
-            pending_edus.append(
-                Edu(
-                    origin=self.server_name,
-                    destination=self._destination,
-                    edu_type=EduTypes.PRESENCE,
-                    content={"push": presence_to_add},
+            # SynACK: one presence EDU per origin (the users' server names)
+            presence_by_origin: dict[str, list[JsonDict]] = {}
+            for state in presence_to_add:
+                presence_by_origin.setdefault(
+                    self._origin_for_user(state.get("user_id", "")), []
+                ).append(state)
+            for origin, states in presence_by_origin.items():
+                pending_edus.append(
+                    Edu(
+                        origin=origin,
+                        destination=self._destination,
+                        edu_type=EduTypes.PRESENCE,
+                        content={"push": states},
+                    )
                 )
-            )
 
         # Add read receipt EDUs.
         pending_edus.extend(self._get_receipt_edus(limit=5))
