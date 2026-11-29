@@ -36,6 +36,7 @@ from synapse.http.matrixfederationclient import (
 from synapse.metrics.background_process_metrics import wrap_as_background_process
 from synapse.types import JsonDict, get_domain_from_id
 from synapse.util.duration import Duration
+from synapse.util.stringutils import parse_server_name
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -195,15 +196,34 @@ class MultiDomainHandler:
     async def server_name_for_room(self, room_id: str) -> str | None:
         """Which of our server names to act as for `room_id`: the primary if it
         is joined (returned as None, meaning "the default"), else another of our
-        names that is joined, else None."""
+        names that is joined, else None.
+
+        Names the room's server ACL denies are passed over: other servers refuse
+        room requests (backfill, state, missing events, ...) from them, while a
+        joined name that is not denied gets answers.
+        """
         if not self.enabled:
             return None
         store = self.hs.get_datastores().main
-        if await store.is_host_joined(room_id, self.hs.hostname):
-            return None
-        for name in sorted(self.hs.hostnames - {self.hs.hostname}):
-            if await store.is_host_joined(room_id, name):
-                return name
+        acl = await self.hs.get_storage_controllers().state.get_server_acl_for_room(
+            room_id
+        )
+
+        def allowed(name: str) -> bool:
+            host = parse_server_name(name)[0]
+            return acl is None or acl.server_matches_acl_event(host)
+
+        joined = [
+            name
+            for name in sorted(
+                self.hs.hostnames, key=lambda n: (n != self.hs.hostname, n)
+            )
+            if await store.is_host_joined(room_id, name)
+        ]
+        for name in joined:
+            if allowed(name):
+                return None if name == self.hs.hostname else name
+        # Every joined name is denied (or none is joined): keep the default.
         return None
 
     async def server_name_for_user(self, user_id: str) -> str | None:

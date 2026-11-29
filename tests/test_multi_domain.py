@@ -1484,3 +1484,93 @@ class MultiDomainRoomsAndRemainderTestCase(unittest.HomeserverTestCase):
         )
         link = mailer._make_unsubscribe_link(self.alice, "app", "a@example.com")
         self.assertTrue(link.startswith("https://test/_synapse/client/"), link)
+
+    def test_primary_denied_by_acl(self) -> None:
+        """If a room's ACL denies the primary, users of the other names carry on,
+        and room requests over federation are made as a name that is allowed."""
+        room_id = self._room_with_both()
+        self.helper.send_state(
+            room_id,
+            "m.room.power_levels",
+            {"users": {self.bob: 100}},
+            tok=self.alice_tok,
+        )
+        handler = self.hs.get_multi_domain_handler()
+        self.assertIsNone(self.get_success(handler.server_name_for_room(room_id)))
+
+        # bob (second name) bans the primary
+        self.helper.send_state(
+            room_id,
+            "m.room.server_acl",
+            {"allow": ["*"], "deny": [PRIMARY]},
+            tok=self.bob_tok,
+        )
+        self.assertEqual(
+            self.get_success(handler.server_name_for_room(room_id)), SECOND
+        )
+        self.helper.send(room_id, "bob carries on", tok=self.bob_tok)
+        channel = self.make_request(
+            "PUT",
+            f"/_matrix/client/v3/rooms/{room_id}/send/m.room.message/t2",
+            {"msgtype": "m.text", "body": "nope"},
+            access_token=self.alice_tok,
+        )
+        self.assertEqual(channel.code, 403, channel.json_body)
+        # alice can still read what arrives, and leave
+        channel = self.make_request(
+            "GET",
+            f"/_matrix/client/v3/rooms/{room_id}/messages?dir=b&limit=5",
+            access_token=self.alice_tok,
+        )
+        self.assertIn(
+            "bob carries on",
+            [e["content"].get("body") for e in channel.json_body["chunk"]],
+        )
+        self.helper.leave(room_id, self.alice, tok=self.alice_tok)
+
+
+class MultiDomainPortInNameAclTestCase(unittest.HomeserverTestCase):
+    """ACLs match server names without their port, as federation does."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": "second.example:8448", "signing_key_path": key_path}
+        ]
+        return config
+
+    def test_acl_on_host_denies_name_with_port(self) -> None:
+        alice = self.register_user("alice", "pass")
+        alice_tok = self.login("alice", "pass")
+        bob = self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart="bob",
+                password_hash=self.get_success(self.hs.get_auth_handler().hash("pass")),
+                server_name="second.example:8448",
+            )
+        )
+        bob_tok = self.login(bob, "pass")
+        room_id = self.helper.create_room_as(alice, tok=alice_tok)
+        self.helper.invite(room_id, alice, bob, tok=alice_tok)
+        self.helper.join(room_id, bob, tok=bob_tok)
+        self.helper.send_state(
+            room_id,
+            "m.room.server_acl",
+            {"allow": ["*"], "deny": [SECOND]},
+            tok=alice_tok,
+        )
+        channel = self.make_request(
+            "PUT",
+            f"/_matrix/client/v3/rooms/{room_id}/send/m.room.message/t1",
+            {"msgtype": "m.text", "body": "nope"},
+            access_token=bob_tok,
+        )
+        self.assertEqual(channel.code, 403, channel.json_body)

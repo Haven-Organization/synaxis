@@ -318,6 +318,9 @@ Open:
 
 5. Server notices and auto-join: one notices user for every name, or one per
    name.
+6. Leaves of users whose server name a room's ACL denies: keep stock
+   behaviour (dropped by servers enforcing the ACL), or send them in a
+   transaction from another of our names that the ACL allows.
 
 ## Audit
 
@@ -467,6 +470,17 @@ produce no errors.
 - **Server ACLs.** A local event is refused (403) when the room's server ACL
   denies its sender's server name; leaving is still allowed
   (`EventCreationHandler._check_sender_server_acl`). Only with several names.
+  ACLs are matched against the host without port, as federation does.
+  - Room requests over federation (backfill, state, missing events, ...)
+    are made as a joined name the ACL allows, since remote servers refuse
+    them from a denied one. So when the ACL denies the primary, the room
+    keeps working through the other names.
+  - Users of a denied name keep receiving the room's events (remote servers
+    keep sending to denied servers, and the other names are in the room
+    anyway), cannot send, and can leave locally. Their leave is dropped by
+    servers that enforce the ACL, exactly as a banned stock server's is, so
+    those servers keep showing them as joined. (Open: relay such leaves
+    through an allowed name; see "Decisions".)
 - **Restricted rooms.** For a local join, the authorising user is preferably
   one of the joiner's own name. If it is a user of another of our names, the
   event builder adds that name's co-signature, which remote servers require.

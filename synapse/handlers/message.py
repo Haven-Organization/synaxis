@@ -92,6 +92,7 @@ from synapse.util.caches.expiringcache import ExpiringCache
 from synapse.util.duration import Duration
 from synapse.util.json import json_decoder, json_encoder
 from synapse.util.metrics import measure_func
+from synapse.util.stringutils import parse_server_name
 from synapse.visibility import get_effective_room_visibility_from_state
 
 if TYPE_CHECKING:
@@ -1544,7 +1545,9 @@ class EventCreationHandler:
             event.room_id
         )
         sender_server_name = get_domain_from_id(event.sender)
-        if acl is not None and not acl.server_matches_acl_event(sender_server_name):
+        # ACLs match the host without port, as federation enforces them
+        sender_host = parse_server_name(sender_server_name)[0]
+        if acl is not None and not acl.server_matches_acl_event(sender_host):
             raise AuthError(
                 403,
                 f"{sender_server_name} is denied by the room's server ACL",

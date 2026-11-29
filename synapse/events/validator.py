@@ -49,6 +49,7 @@ from synapse.types import (
     UserID,
     get_domain_from_id,
 )
+from synapse.util.stringutils import parse_server_name
 
 
 class EventValidator:
@@ -109,7 +110,7 @@ class EventValidator:
             # SynACK: an ACL may not deny the server name of its own sender. Other
             # names of ours may be denied, like any other server.
             if not server_acl_evaluator.server_matches_acl_event(
-                get_domain_from_id(event.sender)
+                parse_server_name(get_domain_from_id(event.sender))[0]
             ):
                 raise SynapseError(
                     400, "Can't create an ACL event that denies the local server"
