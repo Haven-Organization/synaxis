@@ -1439,6 +1439,8 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
         ] = await self.event_auth_handler.get_user_which_could_invite(
             room_id,
             state_before_join,
+            # SynACK: ideally on the joining user's own server name
+            prefer_server_name=get_domain_from_id(user_id),
         )
 
         return False, []

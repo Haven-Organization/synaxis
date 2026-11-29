@@ -397,7 +397,11 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         """
 
         if keep_profiles:
-            sql_keep = """
+            # SynACK: media is referenced as mxc://<name>/<id> under any of our
+            # server names (each user's uploads carry their own), so it is kept
+            # if referenced under any of them.
+            for server_name in sorted(self.hs.hostnames):
+                sql += """
                 AND (
                     NOT EXISTS
                         (SELECT 1
@@ -417,9 +421,8 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                          WHERE room_stats_state.avatar = '{media_prefix}' || lmr.media_id)
                 )
             """.format(
-                media_prefix="mxc://%s/" % (self.server_name,),
-            )
-            sql += sql_keep
+                    media_prefix="mxc://%s/" % (server_name,),
+                )
 
         if include_quarantined_media is False:
             # Do not include media that has been quarantined

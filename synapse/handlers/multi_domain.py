@@ -121,6 +121,42 @@ def as_server_name_of(
     return decorator
 
 
+def as_local_name_sharing_room_with(
+    argument: str, user_ids_of: Callable[[Any], Any] = lambda value: [value]
+) -> Callable[[F], F]:
+    """SynACK: make the federation requests of a method about some (remote) users
+    as one of our server names that shares a room with them.
+
+    Remote servers may answer profile queries only for servers sharing a room with
+    the user (`limit_profile_requests_to_users_who_share_rooms`). The primary is
+    used if it shares a room (or none does); otherwise another of our names that
+    does. `user_ids_of` gets the user IDs from the argument's value; the first one
+    decides. An origin set by an enclosing `federation_origin()` wins.
+    """
+
+    def decorator(func: F) -> F:
+        signature = inspect.signature(func)
+
+        @functools.wraps(func)
+        async def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+            hs: "HomeServer" = self.hs
+            if len(hs.hostnames) == 1 or current_federation_origin() is not None:
+                return await func(self, *args, **kwargs)
+            value = signature.bind(self, *args, **kwargs).arguments[argument]
+            user_ids = [u for u in user_ids_of(value) if isinstance(u, str)]
+            origin = None
+            if user_ids:
+                origin = await hs.get_multi_domain_handler().server_name_for_user(
+                    user_ids[0]
+                )
+            with federation_origin(origin):
+                return await func(self, *args, **kwargs)
+
+        return cast(F, wrapper)
+
+    return decorator
+
+
 @attr.s(slots=True, auto_attribs=True)
 class NameStatus:
     ok: bool | None = None  # None: not checked yet
@@ -169,6 +205,26 @@ class MultiDomainHandler:
             if await store.is_host_joined(room_id, name):
                 return name
         return None
+
+    async def server_name_for_user(self, user_id: str) -> str | None:
+        """Which of our server names to act as towards `user_id`: the primary if
+        it shares a room with the user or no name does (returned as None), else
+        another of our names that does."""
+        if not self.enabled:
+            return None
+        store = self.hs.get_datastores().main
+        rooms = await store.get_rooms_for_user(user_id)
+        others = sorted(self.hs.hostnames - {self.hs.hostname})
+        fallback = None
+        for room_id in rooms:
+            if await store.is_host_joined(room_id, self.hs.hostname):
+                return None
+            if fallback is None:
+                for name in others:
+                    if await store.is_host_joined(room_id, name):
+                        fallback = name
+                        break
+        return fallback
 
     def _start_checks(self) -> None:
         self._clock.looping_call_now(self.check_all, CHECK_INTERVAL)

@@ -83,6 +83,7 @@ from synapse.types import (
     StreamToken,
     UserID,
     create_requester,
+    get_domain_from_id,
 )
 from synapse.types.state import StateFilter
 from synapse.util import log_failure, unwrapFirstError
@@ -1526,6 +1527,30 @@ class EventCreationHandler:
                 )
 
     @measure_func("handle_new_client_event")
+    async def _check_sender_server_acl(self, event: EventBase) -> None:
+        """SynACK: refuse a local event whose sender's server name the room's
+        server ACL denies (MULTI_DOMAIN.md).
+
+        With several server names, a room's ACL may deny one of ours and not the
+        other. Other servers drop events from a denied server, so creating them
+        here would make our single copy of the room diverge from everyone else's.
+        Leaving is still allowed. Stock Synapse (one name) never checks this.
+        """
+        if len(self.hs.hostnames) == 1 or not self.hs.is_mine_id(event.sender):
+            return
+        if event.type == EventTypes.Member and event.membership == Membership.LEAVE:
+            return
+        acl = await self._storage_controllers.state.get_server_acl_for_room(
+            event.room_id
+        )
+        sender_server_name = get_domain_from_id(event.sender)
+        if acl is not None and not acl.server_matches_acl_event(sender_server_name):
+            raise AuthError(
+                403,
+                f"{sender_server_name} is denied by the room's server ACL",
+                Codes.FORBIDDEN,
+            )
+
     async def handle_new_client_event(
         self,
         requester: Requester,
@@ -1624,6 +1649,7 @@ class EventCreationHandler:
                     await self._event_auth_handler.check_auth_rules_from_context(
                         event, batched_auth_events
                     )
+                    await self._check_sender_server_acl(event)
                 except AuthError as err:
                     logger.warning("Denying new event %r because %s", event, err)
                     raise err

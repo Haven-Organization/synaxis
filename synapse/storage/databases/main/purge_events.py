@@ -23,7 +23,7 @@ import logging
 from typing import Any, cast
 
 from synapse.api.errors import SynapseError
-from synapse.storage.database import LoggingTransaction, user_is_local_like_pattern
+from synapse.storage.database import LoggingTransaction, user_is_local_sql
 from synapse.storage.databases.main import CacheInvalidationWorkerStore
 from synapse.storage.databases.main.state import StateGroupWorkerStore
 from synapse.storage.engines import PostgresEngine
@@ -214,13 +214,15 @@ class PurgeEventsStore(StateGroupWorkerStore, CacheInvalidationWorkerStore):
         should_delete_expr = "state_events.state_key IS NULL"
         should_delete_params: tuple[Any, ...] = ()
         if not delete_local_events:
-            should_delete_expr += " AND sender NOT LIKE ?"
-
-            # We include the parameter twice since we use the expression twice
-            should_delete_params += (
-                user_is_local_like_pattern(self.hs),
-                user_is_local_like_pattern(self.hs),
+            # SynACK: local means any of our server names; matching only the
+            # primary would delete the events of users on the others.
+            not_local_clause, local_patterns = user_is_local_sql(
+                self.hs, "sender", negate=True
             )
+            should_delete_expr += " AND " + not_local_clause
+
+            # We include the parameters twice since we use the expression twice
+            should_delete_params += (*local_patterns, *local_patterns)
 
         should_delete_params += (room_id, token.topological)
 

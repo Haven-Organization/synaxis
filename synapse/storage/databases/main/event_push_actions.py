@@ -100,7 +100,7 @@ from synapse.storage.database import (
     LoggingDatabaseConnection,
     LoggingTransaction,
     PostgresEngine,
-    user_is_local_like_pattern,
+    user_is_local_sql,
 )
 from synapse.storage.databases.main.receipts import ReceiptsWorkerStore
 from synapse.storage.databases.main.stream import StreamWorkerStore
@@ -1430,24 +1430,23 @@ class EventPushActionsWorkerStore(ReceiptsWorkerStore, StreamWorkerStore, SQLBas
             retcol="stream_ordering",
         )
 
-        sql = """
+        local_users_clause, local_users_args = user_is_local_sql(self.hs, "r.user_id")
+        sql = f"""
             SELECT r.stream_id, r.room_id, r.user_id, r.thread_id, r.event_stream_ordering
             FROM receipts_linearized AS r
-            WHERE ? < r.stream_id AND r.stream_id <= ? AND user_id LIKE ?
+            WHERE ? < r.stream_id AND r.stream_id <= ? AND {local_users_clause}
             ORDER BY r.stream_id ASC
             LIMIT ?
         """
 
         # We only want local users, so we add a dodgy filter to the above query
         # and recheck it below.
-        user_filter = user_is_local_like_pattern(self.hs)
-
         txn.execute(
             sql,
             (
                 min_receipts_stream_id,
                 max_receipts_stream_id,
-                user_filter,
+                *local_users_args,
                 limit,
             ),
         )

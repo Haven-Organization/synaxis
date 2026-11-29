@@ -34,7 +34,7 @@ from synapse.storage.database import (
     LoggingDatabaseConnection,
     LoggingTransaction,
     make_in_list_sql_clause,
-    user_is_local_like_pattern,
+    user_is_local_sql,
 )
 from synapse.storage.databases.main.cache import CacheInvalidationWorkerStore
 from synapse.storage.databases.main.events import DeltaState
@@ -984,14 +984,14 @@ class StickyEventsWorkerStore(StateGroupWorkerStore, CacheInvalidationWorkerStor
             )
 
             txn.execute(
-                """
+                f"""
                 SELECT event_id, stream_id
                 FROM sticky_events
                 WHERE room_id = ?
                     AND ? <= stream_id
                     AND ? < expires_at
                     -- filter to locally-originating sticky events
-                    AND sender LIKE ?
+                    AND {user_is_local_sql(self.hs, "sender")[0]}
                 ORDER BY stream_id ASC
                 LIMIT ?
                 """,
@@ -999,7 +999,7 @@ class StickyEventsWorkerStore(StateGroupWorkerStore, CacheInvalidationWorkerStor
                     room_id,
                     next_to_send_sticky_event_stream_position,
                     now_millis,
-                    user_is_local_like_pattern(self.hs),
+                    *user_is_local_sql(self.hs, "sender")[1],
                     limit,
                 ),
             )
@@ -1028,14 +1028,14 @@ class StickyEventsWorkerStore(StateGroupWorkerStore, CacheInvalidationWorkerStor
             to send to this destination.
             """
             txn.execute(
-                """
+                f"""
                 WITH to_clean_up AS (
                     SELECT backlog.room_id FROM destination_rooms_sticky_events_backlog AS backlog
                     -- This is an anti-join: we want to find backlog rows where no sticky events match
                     LEFT JOIN sticky_events AS se
                         ON se.room_id = backlog.room_id
                         -- filter to locally-originating sticky events
-                        AND se.sender LIKE ?
+                        AND {user_is_local_sql(self.hs, "se.sender")[0]}
                         AND ? < se.expires_at
                         AND backlog.sticky_events_stream_position <= se.stream_id
                     WHERE se.event_id IS NULL
@@ -1045,7 +1045,7 @@ class StickyEventsWorkerStore(StateGroupWorkerStore, CacheInvalidationWorkerStor
                 WHERE destination = ? AND room_id IN (SELECT room_id FROM to_clean_up)
                 """,
                 (
-                    user_is_local_like_pattern(self.hs),
+                    *user_is_local_sql(self.hs, "sender")[1],
                     now_millis,
                     destination,
                     destination,
@@ -1079,15 +1079,15 @@ class StickyEventsWorkerStore(StateGroupWorkerStore, CacheInvalidationWorkerStor
         # Find the first unexpired, locally-originating sticky event in the room;
         # the newly-joined servers need to be sent everything from there onwards.
         txn.execute(
-            """
+            f"""
             SELECT MIN(stream_id)
             FROM sticky_events
             WHERE room_id = ?
                 AND ? < expires_at
                 -- filter to locally-originating sticky events
-                AND sender LIKE ?
+                AND {user_is_local_sql(self.hs, "sender")[0]}
             """,
-            (room_id, now_millis, user_is_local_like_pattern(self.hs)),
+            (room_id, now_millis, *user_is_local_sql(self.hs, "sender")[1]),
         )
         row = txn.fetchone()
         # MIN() returns NULL over no rows
@@ -1235,7 +1235,7 @@ class StickyEventsWorkerStore(StateGroupWorkerStore, CacheInvalidationWorkerStor
 
                         -- Only consider locally-sent events
                         -- as we're not responsible for sending other servers' events
-                        AND se.sender LIKE ?
+                        AND {user_is_local_sql(self.hs, "se.sender")[0]}
 
                         -- Exclude sticky events that we in fact did just send (3)
                         -- se.event_stream_ordering NOT IN event_stream_orderings_sent_in_transaction
@@ -1257,7 +1257,7 @@ class StickyEventsWorkerStore(StateGroupWorkerStore, CacheInvalidationWorkerStor
                     old_last_successfully_sent_stream_ordering,
                     old_last_successfully_sent_stream_ordering,
                     new_last_successfully_sent_stream_ordering,
-                    user_is_local_like_pattern(self.hs),
+                    *user_is_local_sql(self.hs, "sender")[1],
                     *not_event_stream_ordering_in_args,
                 ),
             )

@@ -30,7 +30,7 @@ from synapse.storage.database import (
     DatabasePool,
     LoggingDatabaseConnection,
     LoggingTransaction,
-    user_is_local_like_pattern,
+    user_is_local_sql,
 )
 from synapse.storage.databases.main.event_push_actions import (
     EventPushActionsWorkerStore,
@@ -134,16 +134,16 @@ class ServerMetricsStore(EventPushActionsWorkerStore, SQLBaseStore):
 
     async def count_daily_sent_e2ee_messages(self) -> int:
         def _count_messages(txn: LoggingTransaction) -> int:
-            like_clause = user_is_local_like_pattern(self.hs)
+            local_clause, local_args = user_is_local_sql(self.hs, "sender")
 
-            sql = """
+            sql = f"""
                 SELECT COUNT(*) FROM events
                 WHERE type = 'm.room.encrypted'
-                    AND sender LIKE ?
+                    AND {local_clause}
                 AND stream_ordering > ?
             """
 
-            txn.execute(sql, (like_clause, self.stream_ordering_day_ago))
+            txn.execute(sql, (*local_args, self.stream_ordering_day_ago))
             (count,) = cast(tuple[int], txn.fetchone())
             return count
 
@@ -188,16 +188,16 @@ class ServerMetricsStore(EventPushActionsWorkerStore, SQLBaseStore):
 
     async def count_daily_sent_messages(self) -> int:
         def _count_messages(txn: LoggingTransaction) -> int:
-            like_clause = user_is_local_like_pattern(self.hs)
+            local_clause, local_args = user_is_local_sql(self.hs, "sender")
 
-            sql = """
+            sql = f"""
                 SELECT COUNT(*) FROM events
                 WHERE type = 'm.room.message'
-                    AND sender LIKE ?
+                    AND {local_clause}
                 AND stream_ordering > ?
             """
 
-            txn.execute(sql, (like_clause, self.stream_ordering_day_ago))
+            txn.execute(sql, (*local_args, self.stream_ordering_day_ago))
             (count,) = cast(tuple[int], txn.fetchone())
             return count
 

@@ -19,13 +19,14 @@
 #
 #
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import attr
 from signedjson.types import SigningKey
 
 from synapse.api.constants import (
     MAX_DEPTH,
+    EventContentFields,
     EventTypes,
     StateDag,
     StickyEvent,
@@ -36,7 +37,10 @@ from synapse.api.room_versions import (
     EventFormatVersions,
     RoomVersion,
 )
-from synapse.crypto.event_signing import add_hashes_and_signatures
+from synapse.crypto.event_signing import (
+    add_hashes_and_signatures,
+    compute_event_signature,
+)
 from synapse.event_auth import auth_types_for_event
 from synapse.events import EventBase, make_event_from_dict
 from synapse.state import StateHandler
@@ -87,6 +91,7 @@ class EventBuilder:
     _hostname: str
     _signing_key: SigningKey
     _hostnames: frozenset[str]
+    _get_signing_key: Callable[[str], SigningKey]
 
     room_version: RoomVersion
 
@@ -337,7 +342,7 @@ class EventBuilder:
         if self.sticky is not None:
             event_dict[StickyEvent.EVENT_FIELD_NAME] = self.sticky
 
-        return create_local_event_from_event_dict(
+        event = create_local_event_from_event_dict(
             clock=self._clock,
             hostname=self._hostname,
             signing_key=self._signing_key,
@@ -345,6 +350,27 @@ class EventBuilder:
             event_dict=event_dict,
             internal_metadata_dict=self.internal_metadata.get_dict(),
         )
+
+        # SynACK: a restricted-room join authorised by a user of another of our
+        # server names also needs that name's signature (MULTI_DOMAIN.md).
+        authorising_user = event.content.get(EventContentFields.AUTHORISING_USER)
+        if (
+            event.type == EventTypes.Member
+            and isinstance(authorising_user, str)
+            and self.is_mine_id(authorising_user)
+        ):
+            authorising_server = get_domain_from_id(authorising_user)
+            if authorising_server != self._hostname:
+                event.signatures.update(
+                    compute_event_signature(
+                        self.room_version,
+                        event.get_pdu_json(),
+                        authorising_server,
+                        self._get_signing_key(authorising_server),
+                    )
+                )
+
+        return event
 
 
 class EventBuilderFactory:
@@ -386,6 +412,7 @@ class EventBuilderFactory:
             hostname=hostname,
             signing_key=self.hs.get_signing_key(hostname),
             hostnames=self.hostnames,
+            get_signing_key=self.hs.get_signing_key,
             room_version=room_version,
             type=key_values["type"],
             state_key=key_values.get("state_key"),

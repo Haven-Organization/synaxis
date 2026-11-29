@@ -46,7 +46,7 @@ from synapse.push.push_types import (
     TemplateVars,
 )
 from synapse.storage.databases.main.event_push_actions import EmailPushAction
-from synapse.types import StateMap, UserID
+from synapse.types import StateMap, UserID, get_domain_from_id
 from synapse.types.state import StateFilter
 from synapse.util.async_helpers import concurrently_execute
 from synapse.visibility import filter_and_transform_events_for_client
@@ -137,8 +137,19 @@ class Mailer:
 
         logger.info("Created Mailer for app_name %s", app_name)
 
+    def _public_baseurl(self, server_name: str | None) -> str:
+        """SynACK: the public base URL of one of our server names (default primary)."""
+        if server_name is None or not self.hs.is_mine_server_name(server_name):
+            return self.hs.config.server.public_baseurl
+        return self.hs.config.multi_domain.public_baseurls[server_name]
+
     async def send_password_reset_mail(
-        self, email_address: str, token: str, client_secret: str, sid: str
+        self,
+        email_address: str,
+        token: str,
+        client_secret: str,
+        sid: str,
+        server_name: str | None = None,
     ) -> None:
         """Send an email with a password reset link to a user
 
@@ -153,7 +164,7 @@ class Mailer:
         """
         params = {"token": token, "client_secret": client_secret, "sid": sid}
         link = (
-            self.hs.config.server.public_baseurl
+            self._public_baseurl(server_name)
             + "_synapse/client/password_reset/email/submit_token?%s"
             % urllib.parse.urlencode(params)
         )
@@ -168,12 +179,18 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.password_reset
-            % {"server_name": self.hs.config.server.server_name, "app": self.app_name},
+            % {"server_name": server_name or self.server_name, "app": self.app_name},
             template_vars,
+            server_name=server_name,
         )
 
     async def send_registration_mail(
-        self, email_address: str, token: str, client_secret: str, sid: str
+        self,
+        email_address: str,
+        token: str,
+        client_secret: str,
+        sid: str,
+        server_name: str | None = None,
     ) -> None:
         """Send an email with a registration confirmation link to a user
 
@@ -188,7 +205,7 @@ class Mailer:
         """
         params = {"token": token, "client_secret": client_secret, "sid": sid}
         link = (
-            self.hs.config.server.public_baseurl
+            self._public_baseurl(server_name)
             + "_matrix/client/unstable/registration/email/submit_token?%s"
             % urllib.parse.urlencode(params)
         )
@@ -203,11 +220,14 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.email_validation
-            % {"server_name": self.hs.config.server.server_name, "app": self.app_name},
+            % {"server_name": server_name or self.server_name, "app": self.app_name},
             template_vars,
+            server_name=server_name,
         )
 
-    async def send_already_in_use_mail(self, email_address: str) -> None:
+    async def send_already_in_use_mail(
+        self, email_address: str, server_name: str | None = None
+    ) -> None:
         """Send an email if the address is already bound to an user account
 
         Args:
@@ -222,12 +242,17 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.email_already_in_use
-            % {"server_name": self.hs.config.server.server_name, "app": self.app_name},
+            % {"server_name": server_name or self.server_name, "app": self.app_name},
             {},
         )
 
     async def send_add_threepid_mail(
-        self, email_address: str, token: str, client_secret: str, sid: str
+        self,
+        email_address: str,
+        token: str,
+        client_secret: str,
+        sid: str,
+        server_name: str | None = None,
     ) -> None:
         """Send an email with a validation link to a user for adding a 3pid to their account
 
@@ -243,7 +268,7 @@ class Mailer:
         """
         params = {"token": token, "client_secret": client_secret, "sid": sid}
         link = (
-            self.hs.config.server.public_baseurl
+            self._public_baseurl(server_name)
             + "_matrix/client/unstable/add_threepid/email/submit_token?%s"
             % urllib.parse.urlencode(params)
         )
@@ -258,8 +283,9 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.email_validation
-            % {"server_name": self.hs.config.server.server_name, "app": self.app_name},
+            % {"server_name": server_name or self.server_name, "app": self.app_name},
             template_vars,
+            server_name=server_name,
         )
 
     async def send_notification_mail(
@@ -347,6 +373,8 @@ class Mailer:
             )
 
         unsubscribe_link = self._make_unsubscribe_link(user_id, app_id, email_address)
+        # SynACK: the recipient's own server name (MULTI_DOMAIN.md)
+        server_name = get_domain_from_id(user_id)
 
         template_vars: TemplateVars = {
             "user_display_name": user_display_name,
@@ -362,7 +390,11 @@ class Mailer:
         ).inc()
 
         await self.send_email(
-            email_address, summary_text, template_vars, unsubscribe_link
+            email_address,
+            summary_text,
+            template_vars,
+            unsubscribe_link,
+            server_name=server_name,
         )
 
     async def send_email(
@@ -371,11 +403,17 @@ class Mailer:
         subject: str,
         extra_template_vars: TemplateVars,
         unsubscribe_link: str | None = None,
+        server_name: str | None = None,
     ) -> None:
-        """Send an email with the given information and template text"""
+        """Send an email with the given information and template text
+
+        Args:
+            server_name: SynACK: which of our server names the mail is from;
+                defaults to the primary.
+        """
         template_vars: TemplateVars = {
             "app_name": self.app_name,
-            "server_name": self.hs.config.server.server_name,
+            "server_name": server_name or self.hs.config.server.server_name,
         }
 
         template_vars.update(extra_template_vars)
@@ -948,7 +986,7 @@ class Mailer:
         }
 
         return "%s_synapse/client/unsubscribe?%s" % (
-            self.hs.config.server.public_baseurl,
+            self._public_baseurl(get_domain_from_id(user_id)),
             urllib.parse.urlencode(params),
         )
 

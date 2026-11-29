@@ -8,6 +8,7 @@
 """SynACK: one deployment serving several server names (MULTI_DOMAIN.md)."""
 
 from typing import Callable
+from unittest.mock import Mock
 
 import canonicaljson
 import signedjson.key
@@ -38,8 +39,17 @@ from synapse.http.matrixfederationclient import (
     federation_origin,
 )
 from synapse.logging.context import make_deferred_yieldable
+from synapse.push.mailer import Mailer
 from synapse.rest import admin
-from synapse.rest.client import login, media, register, room, user_directory
+from synapse.rest.client import (
+    login,
+    media,
+    openid,
+    profile,
+    register,
+    room,
+    user_directory,
+)
 from synapse.rest.key.v2 import KeyResource
 from synapse.rest.key.v2.local_key_resource import LocalKey
 from synapse.rest.well_known import well_known_resource
@@ -1209,3 +1219,268 @@ class MultiDomainOutboundTestCase(unittest.FederatingHomeserverTestCase):
         signedjson.sign.verify_signed_json(
             prune_event(signed).get_pdu_json(), SECOND, get_verify_key(self.second_key)
         )
+
+
+class MultiDomainRoomsAndRemainderTestCase(unittest.HomeserverTestCase):
+    """Phase 3 (rest) and the places that used to assume the primary."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        register.register_servlets,
+        room.register_servlets,
+        profile.register_servlets,
+        openid.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        self.second_key = _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key_path": key_path,
+                "public_baseurl": "https://matrix.second.example/",
+            }
+        ]
+        config["public_baseurl"] = "https://test/"
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        async def no_check() -> None:
+            pass
+
+        hs.get_multi_domain_handler().check_all = no_check  # type: ignore[method-assign,assignment]
+        self.store = hs.get_datastores().main
+        self.alice = self.register_user("alice", "pass")  # primary
+        self.alice_tok = self.login("alice", "pass")
+        self.bob = self._register_second("bob")
+        self.bob_tok = self.login(self.bob, "pass")
+
+    def _register_second(self, localpart: str) -> str:
+        return self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart=localpart,
+                password_hash=self.get_success(self.hs.get_auth_handler().hash("pass")),
+                server_name=SECOND,
+            )
+        )
+
+    def _room_with_both(self) -> str:
+        room_id = self.helper.create_room_as(self.alice, tok=self.alice_tok)
+        self.helper.invite(room_id, self.alice, self.bob, tok=self.alice_tok)
+        self.helper.join(room_id, self.bob, tok=self.bob_tok)
+        return room_id
+
+    def test_purge_keeps_events_of_every_local_name(self) -> None:
+        room_id = self._room_with_both()
+        self.helper.send(room_id, "from alice", tok=self.alice_tok)
+        self.helper.send(room_id, "from bob", tok=self.bob_tok)
+        last = self.helper.send(room_id, "last", tok=self.alice_tok)
+        token = self.get_success(
+            self.store.get_topological_token_for_event(last["event_id"])
+        )
+        token_str = self.get_success(token.to_string(self.store))
+        self.get_success(
+            self.hs.get_storage_controllers().purge_events.purge_history(
+                room_id, token_str, delete_local_events=False
+            )
+        )
+        bodies = {
+            e.content.get("body")
+            for e in self.get_success(
+                self.store.get_events_as_list(
+                    self.get_success(
+                        self.store.db_pool.simple_select_onecol(
+                            "events", {"room_id": room_id}, "event_id"
+                        )
+                    )
+                )
+            )
+        }
+        # Before SynACK, the second name's events counted as remote and were
+        # deleted by a purge that was told to keep local events.
+        self.assertIn("from bob", bodies)
+        self.assertIn("from alice", bodies)
+
+    def test_media_retention_keeps_avatars_of_every_name(self) -> None:
+        now = self.clock.time_msec()
+        for media_id, user in (("aliceavatar", self.alice), ("bobavatar", self.bob)):
+            self.get_success(
+                self.store.store_local_media(
+                    media_id=media_id,
+                    media_type="image/png",
+                    time_now_ms=now,
+                    upload_name=None,
+                    media_length=100,
+                    user_id=UserID.from_string(user),
+                )
+            )
+        for user, tok, url in (
+            (self.alice, self.alice_tok, f"mxc://{PRIMARY}/aliceavatar"),
+            (self.bob, self.bob_tok, f"mxc://{SECOND}/bobavatar"),
+        ):
+            channel = self.make_request(
+                "PUT",
+                f"/_matrix/client/v3/profile/{user}/avatar_url",
+                {"avatar_url": url},
+                access_token=tok,
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+        self.reactor.advance(10)
+        old = self.get_success(
+            self.store.get_local_media_ids(
+                before_ts=self.clock.time_msec(),
+                size_gt=0,
+                keep_profiles=True,
+                include_quarantined_media=True,
+                include_protected_media=True,
+            )
+        )
+        self.assertNotIn("aliceavatar", old)
+        self.assertNotIn("bobavatar", old)
+
+    def test_events_refused_when_acl_denies_senders_name(self) -> None:
+        room_id = self._room_with_both()
+        # alice (primary) bans the second name from the room
+        self.helper.send_state(
+            room_id,
+            "m.room.server_acl",
+            {"allow": ["*"], "deny": [SECOND]},
+            tok=self.alice_tok,
+        )
+        channel = self.make_request(
+            "PUT",
+            f"/_matrix/client/v3/rooms/{room_id}/send/m.room.message/t1",
+            {"msgtype": "m.text", "body": "nope"},
+            access_token=self.bob_tok,
+        )
+        self.assertEqual(channel.code, 403, channel.json_body)
+        self.assertIn("server ACL", channel.json_body["error"])
+        # The primary's users carry on, and bob can still leave
+        self.helper.send(room_id, "fine", tok=self.alice_tok)
+        self.helper.leave(room_id, self.bob, tok=self.bob_tok)
+
+    def test_acl_may_not_deny_its_senders_own_name(self) -> None:
+        room_id = self._room_with_both()
+        self.helper.send_state(
+            room_id,
+            "m.room.power_levels",
+            {"users": {self.bob: 100}},
+            tok=self.alice_tok,
+        )
+        channel = self.make_request(
+            "PUT",
+            f"/_matrix/client/v3/rooms/{room_id}/state/m.room.server_acl/",
+            {"allow": ["*"], "deny": [SECOND]},
+            access_token=self.bob_tok,
+        )
+        self.assertEqual(channel.code, 400, channel.json_body)
+
+    def test_restricted_join_cosigned_by_authorising_name(self) -> None:
+        # A restricted room (v10) on the primary, allowing members of a space.
+        space_id = self.helper.create_room_as(self.alice, tok=self.alice_tok)
+        room_id = self.helper.create_room_as(
+            self.alice,
+            tok=self.alice_tok,
+            room_version="10",
+            extra_content={
+                "initial_state": [
+                    {
+                        "type": "m.room.join_rules",
+                        "state_key": "",
+                        "content": {
+                            "join_rule": "restricted",
+                            "allow": [
+                                {"type": "m.room_membership", "room_id": space_id}
+                            ],
+                        },
+                    }
+                ]
+            },
+        )
+        self.helper.invite(space_id, self.alice, self.bob, tok=self.alice_tok)
+        self.helper.join(space_id, self.bob, tok=self.bob_tok)
+        # bob (second name) joins; the only user who can authorise is alice
+        self.helper.join(room_id, self.bob, tok=self.bob_tok)
+        member = self.get_success(
+            self.hs.get_storage_controllers().state.get_current_state_event(
+                room_id, "m.room.member", self.bob
+            )
+        )
+        assert member is not None
+        self.assertEqual(member.content["join_authorised_via_users_server"], self.alice)
+        # Signed by the joiner's name and co-signed by the authoriser's name, as
+        # remote servers require.
+        self.assertIn(SECOND, member.signatures)
+        self.assertIn(PRIMARY, member.signatures)
+
+    def test_queries_sent_as_a_name_sharing_a_room(self) -> None:
+        handler = self.hs.get_multi_domain_handler()
+        carol = "@carol:remote.example"
+        # No shared room: the primary (None)
+        self.assertIsNone(self.get_success(handler.server_name_for_user(carol)))
+        # Pretend carol shares a room only with the second name
+        room_id = self.helper.create_room_as(self.bob, tok=self.bob_tok)
+
+        async def rooms_for(user_id: str) -> frozenset[str]:
+            return frozenset([room_id])
+
+        self.store.get_rooms_for_user = rooms_for  # type: ignore[assignment]
+        self.assertEqual(self.get_success(handler.server_name_for_user(carol)), SECOND)
+
+        fed_client = self.hs.get_federation_client()
+        seen: list[str | None] = []
+
+        async def make_query(*args: object, **kwargs: object) -> JsonDict:
+            seen.append(current_federation_origin())
+            return {}
+
+        fed_client.transport_layer.make_query = make_query  # type: ignore[method-assign]
+        self.get_success(
+            fed_client.make_query(
+                "remote.example", "profile", {"user_id": carol, "field": "displayname"}
+            )
+        )
+        self.assertEqual(seen, [SECOND])
+
+    def test_openid_token_names_users_own_server(self) -> None:
+        channel = self.make_request(
+            "POST",
+            f"/_matrix/client/v3/user/{self.bob}/openid/request_token",
+            {},
+            access_token=self.bob_tok,
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(channel.json_body["matrix_server_name"], SECOND)
+
+    def test_startup_check_accepts_users_of_any_name(self) -> None:
+        from synapse.storage.databases.main import check_database_before_upgrade
+
+        class Cursor:
+            def execute(self, sql: str) -> None:
+                pass
+
+            def fetchall(self) -> list[tuple[str]]:
+                return [(f"@someone:{SECOND}",)]
+
+        check_database_before_upgrade(
+            Cursor(),  # type: ignore[arg-type]
+            self.store.database_engine,
+            self.hs.config,
+        )
+
+    def test_notification_mail_from_recipients_name(self) -> None:
+        mailer = Mailer(
+            hs=self.hs,
+            app_name="Matrix",
+            template_html=Mock(render=Mock(return_value="")),
+            template_text=Mock(render=Mock(return_value="")),
+        )
+        link = mailer._make_unsubscribe_link(self.bob, "app", "bob@example.com")
+        self.assertTrue(
+            link.startswith("https://matrix.second.example/_synapse/client/"), link
+        )
+        link = mailer._make_unsubscribe_link(self.alice, "app", "a@example.com")
+        self.assertTrue(link.startswith("https://test/_synapse/client/"), link)

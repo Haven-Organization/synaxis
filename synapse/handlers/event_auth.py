@@ -37,7 +37,7 @@ from synapse.event_auth import (
 from synapse.events import EventBase
 from synapse.events.builder import EventBuilder
 from synapse.handlers.room_member import get_users_which_can_issue_invite
-from synapse.types import StateMap, StrCollection
+from synapse.types import StateMap, StrCollection, get_domain_from_id
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -127,7 +127,10 @@ class EventAuthHandler:
         return auth_ids
 
     async def get_user_which_could_invite(
-        self, room_id: str, current_state_ids: StateMap[str]
+        self,
+        room_id: str,
+        current_state_ids: StateMap[str],
+        prefer_server_name: str | None = None,
     ) -> str:
         """
         Searches the room state for a local user who has the power level necessary
@@ -136,6 +139,8 @@ class EventAuthHandler:
         Args:
             room_id: The room ID under search.
             current_state_ids: The current state of the room.
+            prefer_server_name: SynACK: pick a user of this server name if there is
+                one, so that the join needs that name's signature only.
 
         Returns:
             The MXID of the user which could issue an invite.
@@ -156,6 +161,10 @@ class EventAuthHandler:
             local_users_in_room
         )
         if local_users_which_can_invite:
+            if prefer_server_name is not None:
+                for candidate in sorted(local_users_which_can_invite):
+                    if get_domain_from_id(candidate) == prefer_server_name:
+                        return candidate
             return local_users_which_can_invite.pop()
 
         # No user was found.

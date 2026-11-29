@@ -68,7 +68,11 @@ from synapse.federation.federation_base import (
     parse_events_from_pdu_json,
 )
 from synapse.federation.transport.client import SendJoinResponse
-from synapse.handlers.multi_domain import as_local_name_in_room, as_server_name_of
+from synapse.handlers.multi_domain import (
+    as_local_name_in_room,
+    as_local_name_sharing_room_with,
+    as_server_name_of,
+)
 from synapse.http.client import is_unknown_endpoint
 from synapse.http.matrixfederationclient import current_federation_origin
 from synapse.http.types import QueryParams
@@ -198,6 +202,7 @@ class FederationClient(FederationBase):
             if destination_dict:
                 self.pdu_destination_tried[event_id] = destination_dict
 
+    @as_local_name_sharing_room_with("args", lambda args: [args.get("user_id")])
     async def make_query(
         self,
         destination: str,
@@ -234,6 +239,9 @@ class FederationClient(FederationBase):
             ignore_backoff=ignore_backoff,
         )
 
+    @as_local_name_sharing_room_with(
+        "content", lambda content: list(content.get("device_keys", {}))
+    )
     async def query_client_keys(
         self, destination: str, content: JsonDict, timeout: int
     ) -> JsonDict:
@@ -254,6 +262,7 @@ class FederationClient(FederationBase):
             destination, content, timeout
         )
 
+    @as_local_name_sharing_room_with("user_id")
     async def query_user_devices(
         self, destination: str, user_id: str, timeout: int = 30000
     ) -> JsonDict:
@@ -268,6 +277,7 @@ class FederationClient(FederationBase):
             destination, user_id, timeout
         )
 
+    @as_local_name_sharing_room_with("query", lambda query: list(query))
     async def claim_client_keys(
         self,
         user: UserID,

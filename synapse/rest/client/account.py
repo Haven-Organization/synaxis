@@ -19,6 +19,7 @@
 # [This file includes modifications made by New Vector Limited]
 #
 #
+import functools
 import logging
 import random
 from typing import TYPE_CHECKING, Literal
@@ -50,7 +51,7 @@ from synapse.http.servlet import (
 from synapse.http.site import SynapseRequest
 from synapse.metrics import SERVER_NAME_LABEL, threepid_send_requests
 from synapse.push.mailer import Mailer
-from synapse.types import JsonDict
+from synapse.types import JsonDict, get_domain_from_id
 from synapse.types.rest import RequestBodyModel
 from synapse.types.rest.client import (
     AuthenticationData,
@@ -138,7 +139,11 @@ class EmailPasswordRequestTokenRestServlet(RestServlet):
             body.email,
             body.client_secret,
             body.send_attempt,
-            self.mailer.send_password_reset_mail,
+            # SynACK: from the server name of the account the email belongs to
+            functools.partial(
+                self.mailer.send_password_reset_mail,
+                server_name=get_domain_from_id(existing_user_id),
+            ),
             body.next_link,
         )
         threepid_send_requests.labels(
@@ -398,7 +403,11 @@ class EmailThreepidRequestTokenRestServlet(RestServlet):
             body.email,
             body.client_secret,
             body.send_attempt,
-            self.mailer.send_add_threepid_mail,
+            # SynACK: from the server name of the host the request was sent to
+            functools.partial(
+                self.mailer.send_add_threepid_mail,
+                server_name=self.hs.get_server_name_for_request(request),
+            ),
             body.next_link,
         )
 

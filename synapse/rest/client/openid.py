@@ -99,7 +99,9 @@ class IdTokenServlet(RestServlet):
             {
                 "access_token": token,
                 "token_type": "Bearer",
-                "matrix_server_name": self.server_name,
+                # SynACK: the user's own server name, which the token's consumer
+                # asks to validate it
+                "matrix_server_name": requester.user.domain,
                 "expires_in": self.EXPIRES_MS // 1000,
             },
         )

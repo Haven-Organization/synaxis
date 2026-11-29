@@ -19,6 +19,7 @@
 # [This file includes modifications made by New Vector Limited]
 #
 #
+import functools
 import logging
 import random
 from typing import TYPE_CHECKING
@@ -161,7 +162,9 @@ class EmailRegisterRequestTokenRestServlet(RestServlet):
                 # Still send an email to warn the user that an account already exists.
                 # Also wait for some random amount of time between 100ms and 1s to make it
                 # look like we did something.
-                await self.already_in_use_mailer.send_already_in_use_mail(email)
+                await self.already_in_use_mailer.send_already_in_use_mail(
+                    email, server_name=get_domain_from_id(existing_user_id)
+                )
                 await self.hs.get_clock().sleep(
                     Duration(milliseconds=random.randint(100, 1000))
                 )
@@ -174,7 +177,11 @@ class EmailRegisterRequestTokenRestServlet(RestServlet):
             email,
             client_secret,
             send_attempt,
-            self.registration_mailer.send_registration_mail,
+            # SynACK: from the server name of the host the request was sent to
+            functools.partial(
+                self.registration_mailer.send_registration_mail,
+                server_name=self.hs.get_server_name_for_request(request),
+            ),
             next_link,
         )
 

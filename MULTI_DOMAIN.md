@@ -1,7 +1,7 @@
 # Multi-domain SynACK (design, branch `multi-domain`)
 
-Status: phases 0, 1 and 2, and the inbound half of phase 3, implemented (see
-"Phases"); the rest is design. Based on SynACK `a35b7236a8` (Synapse
+Status: phases 0 to 3 implemented and tested locally, including against a
+stock server (see "Phases"); phase 4 (hardening) and the live test remain. Based on SynACK `a35b7236a8` (Synapse
 v1.166.0). Not deployed anywhere; the first live test will use new test
 subdomains, never a production server.
 
@@ -292,7 +292,7 @@ code changes:
 | 0 (done) | Config and keys: `additional_server_names`, the name-to-key map, set-based `is_mine*`, the keyring fix, per-Host key endpoint and well-knowns, inbound verification with the addressed name, self-exclusion everywhere, the "any of our names in the room" helper | With one name, the full test suite passes unchanged. With two names, each serves its own keys |
 | 1 (done) | Accounts on additional names: registration, login, media URIs, user directory, localpart uniqueness | Users of both names chat in rooms that have no other server |
 | 2 (done, untested against a real server) | Outbound identity: per-sender event signing, `origin` through the federation client, per-origin transactions and EDUs, membership handshakes and countersignatures | An additional-name user joins and talks in a room on a separate stock Synapse |
-| 3 | Shared rooms: local join of a second name, inbound dedup and concurrency keys (done), ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
+| 3 (done) | Shared rooms: local join of a second name, inbound dedup and concurrency keys, ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
 | 4 | Hardening: LIKE patterns, purge, media retention, run the main test suites with users on an additional name, the purge tool for migrating out | Ready for the live test |
 
 Testing:
@@ -461,3 +461,45 @@ produce no errors.
   created with a room carry the creator's name.
 - Still the primary: profile, directory and key queries over federation, and
   `get_pdu` outside a room context.
+
+### Phase 3, rest: shared rooms, and what still assumed the primary
+
+- **Server ACLs.** A local event is refused (403) when the room's server ACL
+  denies its sender's server name; leaving is still allowed
+  (`EventCreationHandler._check_sender_server_acl`). Only with several names.
+- **Restricted rooms.** For a local join, the authorising user is preferably
+  one of the joiner's own name. If it is a user of another of our names, the
+  event builder adds that name's co-signature, which remote servers require.
+- **Federation queries** (profile and directory queries, key queries and
+  claims, device list resyncs) are made as a name of ours that shares a room
+  with the user they are about: the primary if it does, else another
+  (decorator `as_local_name_sharing_room_with`). Covers background queries
+  too, which have no requester.
+- **"Local user" in SQL.** `user_is_local_like_pattern` matched the primary
+  only. Its callers now use `user_is_local_sql`, which covers every name
+  (and is the stock clause with one name):
+  - purging history with `delete_local_events=false` no longer deletes the
+    events of users on additional names (data loss before);
+  - push-notification receipts, sticky events, and the daily message metrics.
+- **Media.** Retention keeps media used as an avatar under any of our names
+  (it deleted additional names' avatars before); deleting local media clears
+  stale remote-cache rows under every name.
+- **Startup** accepts a database whose first user is on any configured name.
+- **OpenID** tokens name the user's own server.
+- **Email.** Validation mails (registration, password reset, adding an
+  email, "already in use") and notification mails use the server name and
+  public base URL of the account (or of the host the request was sent to).
+- **Auto-join** treats aliases on any of our names as local.
+- **Still the primary, on purpose:**
+  - the internal "the server itself is acting" requester marker
+    (`authenticated_entity`), compared consistently against the primary;
+  - SSO, OIDC, SAML, CAS, JWT logins and MAS (decided);
+  - the module API's `get_qualified_user_id`, which password-provider modules
+    use to qualify a bare username: it is synchronous and cannot look up
+    which name has the account, so such modules only work for the primary;
+  - server notices (open decision 5);
+  - metrics labels, cache names, the replication deployment name;
+  - the admin API's listing of a room's local media writes `mxc://<primary>/`
+    (the URIs resolve under any name).
+- Not covered by tests yet: a second name joining a room that is still
+  partial-stated (it takes Synapse's existing remote-join path).

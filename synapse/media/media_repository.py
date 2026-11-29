@@ -1868,7 +1868,9 @@ class MediaRepository:
             thumbnail_dir = self.filepaths.local_media_thumbnail_dir(media_id)
             shutil.rmtree(thumbnail_dir, ignore_errors=True)
 
-            await self.store.delete_remote_media(self.server_name, media_id)
+            # SynACK: under any of our server names
+            for server_name in self.hs.hostnames:
+                await self.store.delete_remote_media(server_name, media_id)
 
             await self.store.delete_url_cache((media_id,))
             await self.store.delete_url_cache_media((media_id,))

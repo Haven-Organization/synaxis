@@ -492,7 +492,8 @@ class RegistrationHandler:
             try:
                 room_alias = RoomAlias.from_string(r)
 
-                if self.hs.hostname != room_alias.domain:
+                # SynACK: an alias on any of our names is local
+                if not self.hs.is_mine(room_alias):
                     # If the alias is remote, try to join the room. This might fail
                     # because the room might be invite only, but we don't have any local
                     # user in the room to invite this one with, so at this point that's
