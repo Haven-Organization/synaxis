@@ -313,14 +313,16 @@ Decided 2026-11-29:
    Application services are supported on every name. MAS stays primary-only
    because of its localpart-only API.
 4. The user directory is separate per name.
+6. (2026-11-29) Users of a server name a room's ACL denies: stock behaviour.
+   They keep receiving the room's events, cannot send, and their leave is
+   dropped by servers that enforce the ACL; no relaying through an allowed
+   name.
 
 Open:
 
 5. Server notices and auto-join: one notices user for every name, or one per
    name.
-6. Leaves of users whose server name a room's ACL denies: keep stock
-   behaviour (dropped by servers enforcing the ACL), or send them in a
-   transaction from another of our names that the ACL allows.
+
 
 ## Audit
 
@@ -479,8 +481,7 @@ produce no errors.
     keep sending to denied servers, and the other names are in the room
     anyway), cannot send, and can leave locally. Their leave is dropped by
     servers that enforce the ACL, exactly as a banned stock server's is, so
-    those servers keep showing them as joined. (Open: relay such leaves
-    through an allowed name; see "Decisions".)
+    those servers keep showing them as joined (decision 6).
 - **Restricted rooms.** For a local join, the authorising user is preferably
   one of the joiner's own name. If it is a user of another of our names, the
   event builder adds that name's co-signature, which remote servers require.
