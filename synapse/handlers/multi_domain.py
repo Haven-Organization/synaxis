@@ -36,7 +36,7 @@ from synapse.http.matrixfederationclient import (
 )
 from synapse.metrics.background_process_metrics import wrap_as_background_process
 from synapse.storage.database import LoggingTransaction, make_in_list_sql_clause
-from synapse.types import JsonDict, get_domain_from_id
+from synapse.types import JsonDict, UserID, get_domain_from_id, localpart_key
 from synapse.util.duration import Duration
 from synapse.util.iterutils import batch_iter
 from synapse.util.stringutils import parse_server_name
@@ -389,9 +389,12 @@ class MultiDomainHandler:
                         counts[f"{table}.{column}"] = (
                             counts.get(f"{table}.{column}", 0) + txn.rowcount
                         )
-                # Stored by localpart, which is unique across our server names
-                localparts = [u[1:].split(":", 1)[0] for u in users]
-                for batch in batch_iter(localparts, 500):
+                # Keyed by the localpart key (full user ID for additional names)
+                keys = [
+                    localpart_key(UserID.from_string(u), self.hs.hostname)
+                    for u in users
+                ]
+                for batch in batch_iter(keys, 500):
                     clause, args = make_in_list_sql_clause(
                         store.database_engine, "user_localpart", batch
                     )

@@ -42,6 +42,8 @@ from synapse.types import (
     RoomID,
     UserID,
     create_requester,
+    localpart_key,
+    user_id_from_localpart_key,
 )
 from synapse.util.duration import Duration
 from synapse.util.events import generate_fake_event_id
@@ -59,7 +61,6 @@ class DelayedEventsHandler:
         self._store = hs.get_datastores().main
         self._storage_controllers = hs.get_storage_controllers()
         self._config = hs.config
-        self._hostnames = hs.hostnames
         self._clock = hs.get_clock()
         self._auth = hs.get_auth()
         self._event_creation_handler = hs.get_event_creation_handler()
@@ -204,7 +205,7 @@ class DelayedEventsHandler:
         creation_ts = self._get_current_ts()
 
         delay_id, next_send_ts = await self._store.add_delayed_event(
-            user_localpart=requester.user.localpart,
+            user_localpart=self._localpart_key(requester.user),
             device_id=requester.device_id,
             creation_ts=creation_ts,
             room_id=room_id,
@@ -247,11 +248,15 @@ class DelayedEventsHandler:
 
         next_send_ts = await self._store.cancel_delayed_event(
             delay_id=delay_id,
-            user_localpart=requester.user.localpart,
+            user_localpart=self._localpart_key(requester.user),
         )
 
         if self._next_send_ts_changed(next_send_ts):
             self._schedule_next_at_or_none(next_send_ts)
+
+    def _localpart_key(self, user: UserID) -> str:
+        """SynACK: the owner key stored in `delayed_events.user_localpart`."""
+        return localpart_key(user, self._config.server.server_name)
 
     async def cancel_all_for_user(self, user_localpart: str) -> None:
         """
@@ -293,7 +298,7 @@ class DelayedEventsHandler:
 
         next_send_ts = await self._store.restart_delayed_event(
             delay_id=delay_id,
-            user_localpart=requester.user.localpart,
+            user_localpart=self._localpart_key(requester.user),
             current_ts=self._get_current_ts(),
         )
 
@@ -315,7 +320,7 @@ class DelayedEventsHandler:
 
         event, next_send_ts = await self._store.process_target_delayed_event(
             delay_id=delay_id,
-            user_localpart=requester.user.localpart,
+            user_localpart=self._localpart_key(requester.user),
         )
 
         if self._next_send_ts_changed(next_send_ts):
@@ -392,7 +397,7 @@ class DelayedEventsHandler:
         await self._delayed_event_mgmt_ratelimiter.ratelimit(requester)
         return await self._store.get_delayed_event_for_user(
             delay_id,
-            requester.user.localpart,
+            self._localpart_key(requester.user),
         )
 
     async def get_all_for_user(
@@ -406,7 +411,7 @@ class DelayedEventsHandler:
         # TODO: Remove legacy fields once stable
         await self._delayed_event_mgmt_ratelimiter.ratelimit(requester)
         return await self._store.get_all_delayed_events_for_user(
-            requester.user.localpart
+            self._localpart_key(requester.user)
         )
 
     async def _send_event(
@@ -414,14 +419,11 @@ class DelayedEventsHandler:
         event: DelayedEventDetails,
         txn_id: str | None = None,
     ) -> None:
-        # SynACK: delayed events are stored by localpart alone, which is unique
-        # across all of our server names (MULTI_DOMAIN.md). Find its name.
-        user_id = UserID(event.user_localpart, self._config.server.server_name)
-        for server_name in self._hostnames:
-            candidate = UserID(event.user_localpart, server_name)
-            if await self._store.get_user_by_id(candidate.to_string()):
-                user_id = candidate
-                break
+        # SynACK: users of an additional server name are stored under their full
+        # user ID, the primary's by localpart as in stock (MULTI_DOMAIN.md).
+        user_id = user_id_from_localpart_key(
+            event.user_localpart, self._config.server.server_name
+        )
         user_id_str = user_id.to_string()
         room_id_str = event.room_id.to_string()
         # Create a new requester from what data is currently available

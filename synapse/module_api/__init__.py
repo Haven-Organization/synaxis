@@ -834,8 +834,8 @@ class ModuleApi:
             The profile information (i.e. display name and avatar URL).
         """
         server_name = self._hs.hostname
-        # SynACK: a localpart is unique across our server names; use the one that
-        # has an account with it (MULTI_DOMAIN.md).
+        # SynACK: prefer the primary's account with this localpart, else another
+        # of our names that has one (MULTI_DOMAIN.md).
         for name in sorted(self._hs.hostnames, key=lambda n: (n != server_name, n)):
             if await self._store.get_user_by_id(f"@{localpart}:{name}"):
                 server_name = name

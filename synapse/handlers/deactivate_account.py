@@ -32,7 +32,7 @@ from synapse.types import (
     Requester,
     UserID,
     create_requester,
-    get_localpart_from_id,
+    localpart_key,
 )
 
 if TYPE_CHECKING:
@@ -118,8 +118,10 @@ class DeactivateAccountHandler:
 
         # Cancel the user's delayed events (MSC4140). Do this first, so that none
         # of them get sent while the rest of the deactivation is in progress.
+        # SynACK: the key delayed events are stored under (full user ID for users
+        # of an additional server name)
         await self._delayed_events_handler.cancel_all_for_user(
-            get_localpart_from_id(user_id)
+            localpart_key(UserID.from_string(user_id), self.hs.hostname)
         )
 
         # FIXME: Theoretically there is a race here wherein user resets

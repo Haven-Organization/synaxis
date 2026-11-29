@@ -320,6 +320,27 @@ def create_requester(
     )
 
 
+def localpart_key(user_id: "UserID", primary_server_name: str) -> str:
+    """SynACK: the value stored for a local user in the columns that stock Synapse
+    keys by localpart alone (`profiles.user_id`, `user_filters.user_id`,
+    `delayed_events.user_localpart`).
+
+    Users of the primary server name keep their localpart, exactly as in stock
+    Synapse. Users of an additional name are stored under their full user ID, so
+    that `@q:primary` and `@q:additional` never share a row (MULTI_DOMAIN.md).
+    """
+    if user_id.domain == primary_server_name:
+        return user_id.localpart
+    return user_id.to_string()
+
+
+def user_id_from_localpart_key(key: str, primary_server_name: str) -> "UserID":
+    """SynACK: the inverse of `localpart_key`."""
+    if key.startswith("@"):
+        return UserID.from_string(key)
+    return UserID(key, primary_server_name)
+
+
 def get_domain_from_id(string: str) -> str:
     idx = string.find(":")
     if idx == -1:

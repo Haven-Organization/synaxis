@@ -1141,6 +1141,7 @@ class AuthHandler:
         login_submission: dict[str, Any],
         ratelimit: bool = False,
         is_reauth: bool = False,
+        server_name: str | None = None,
     ) -> tuple[str, Callable[["LoginResponse"], Awaitable[None]] | None]:
         """Authenticates the user for the /login API
 
@@ -1269,7 +1270,7 @@ class AuthHandler:
         if not username:
             raise SynapseError(400, "User identifier is missing 'user' key")
 
-        qualified_user_id = await self._qualify_login_username(username)
+        qualified_user_id = await self._qualify_login_username(username, server_name)
 
         # Check if we've hit the failed ratelimit (but don't update it)
         if ratelimit:
@@ -1278,7 +1279,9 @@ class AuthHandler:
             )
 
         try:
-            return await self._validate_userid_login(username, login_submission)
+            return await self._validate_userid_login(
+                username, login_submission, server_name
+            )
         except LoginError:
             # The user has failed to log in, so we need to update the rate
             # limiter. Using `can_do_action` avoids us raising a ratelimit
@@ -1290,28 +1293,41 @@ class AuthHandler:
                 )
             raise
 
-    async def _qualify_login_username(self, username: str) -> str:
+    async def _qualify_login_username(
+        self, username: str, server_name: str | None = None
+    ) -> str:
         """The full user ID for a username given at login.
 
-        SynACK: a bare localpart is unique across all of our server names
-        (MULTI_DOMAIN.md), so it belongs to whichever name has an account with
-        it. If none has, the primary is used, as in stock Synapse.
+        SynACK (MULTI_DOMAIN.md): the same localpart may exist on several of our
+        server names. A bare localpart means the account on `server_name` (the
+        name of the host the client logs in through) if there is one, otherwise
+        the only one of our names that has it, otherwise `server_name` (or the
+        primary), as in stock Synapse.
         """
         if username.startswith("@"):
             return username
+        preferred = server_name or self.hs.hostname
         if len(self.hs.hostnames) > 1:
-            for server_name in sorted(
-                self.hs.hostnames, key=lambda n: (n != self.hs.hostname, n)
-            ):
-                user_id = UserID(username, server_name).to_string()
-                if await self.store.get_users_by_id_case_insensitive(user_id):
-                    return user_id
-        return UserID(username, self.hs.hostname).to_string()
+            preferred_id = UserID(username, preferred).to_string()
+            if await self.store.get_users_by_id_case_insensitive(preferred_id):
+                return preferred_id
+            found = [
+                user_id
+                for user_id in (
+                    UserID(username, name).to_string()
+                    for name in sorted(self.hs.hostnames)
+                )
+                if await self.store.get_users_by_id_case_insensitive(user_id)
+            ]
+            if len(found) == 1:
+                return found[0]
+        return UserID(username, preferred).to_string()
 
     async def _validate_userid_login(
         self,
         username: str,
         login_submission: dict[str, Any],
+        server_name: str | None = None,
     ) -> tuple[str, Callable[["LoginResponse"], Awaitable[None]] | None]:
         """Helper for validate_login
 
@@ -1329,7 +1345,7 @@ class AuthHandler:
             SynapseError if there was a problem with the request
             LoginError if there was an authentication problem.
         """
-        qualified_user_id = await self._qualify_login_username(username)
+        qualified_user_id = await self._qualify_login_username(username, server_name)
 
         login_type = login_submission.get("type")
         # we already checked that we have a valid login type

@@ -42,6 +42,8 @@ from synapse.logging.context import make_deferred_yieldable
 from synapse.push.mailer import Mailer
 from synapse.rest import admin
 from synapse.rest.client import (
+    delayed_events,
+    filter,
     login,
     media,
     openid,
@@ -420,6 +422,9 @@ class MultiDomainAccountsTestCase(unittest.HomeserverTestCase):
         room.register_servlets,
         user_directory.register_servlets,
         media.register_servlets,
+        profile.register_servlets,
+        filter.register_servlets,
+        delayed_events.register_servlets,
     ]
 
     def default_config(self) -> JsonDict:
@@ -487,17 +492,22 @@ class MultiDomainAccountsTestCase(unittest.HomeserverTestCase):
         )
         self.assertEqual(channel.code, 400, channel.json_body)
 
-    def test_localparts_unique_across_names(self) -> None:
+    def test_same_localpart_on_each_name(self) -> None:
+        """The same username can be registered on each of our names; each is a
+        separate account (MULTI_DOMAIN.md, decision 2 revised)."""
         self.assertEqual(self._register("bob", SECOND).code, 200)
-        channel = self._register("bob", PRIMARY)
-        self.assertEqual(channel.code, 400, channel.json_body)
-        self.assertEqual(channel.json_body["errcode"], "M_USER_IN_USE")
         channel = self.make_request(
             "GET",
             "/_matrix/client/v3/register/available?username=bob",
             shorthand=False,
             custom_headers=[("Host", PRIMARY)],
         )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        channel = self._register("bob", PRIMARY)
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(channel.json_body["user_id"], f"@bob:{PRIMARY}")
+        # Still unique per name
+        channel = self._register("bob", SECOND)
         self.assertEqual(channel.json_body["errcode"], "M_USER_IN_USE")
 
     def test_admin_creates_user_on_its_own_name(self) -> None:
@@ -517,16 +527,63 @@ class MultiDomainAccountsTestCase(unittest.HomeserverTestCase):
             )
         )
 
-    def test_login_with_bare_username_finds_its_name(self) -> None:
+    def test_login_with_bare_username(self) -> None:
         self._register("bob", SECOND)
-        # The host does not matter: the localpart identifies the account.
+        # Only the second name has "bob": found whichever host is used
         for host in (SECOND, PRIMARY):
             channel = self._login("bob", host)
             self.assertEqual(channel.code, 200, channel.json_body)
             self.assertEqual(channel.json_body["user_id"], f"@bob:{SECOND}")
             self.assertEqual(channel.json_body["home_server"], SECOND)
-        channel = self._login(f"@bob:{SECOND}")
+
+        # With "bob" on both names, the host decides
+        self._register("bob", PRIMARY)
+        for host, name in ((SECOND, SECOND), (PRIMARY, PRIMARY)):
+            channel = self._login("bob", host)
+            self.assertEqual(channel.code, 200, channel.json_body)
+            self.assertEqual(channel.json_body["user_id"], f"@bob:{name}")
+        # A full user ID always works
+        channel = self._login(f"@bob:{SECOND}", PRIMARY)
         self.assertEqual(channel.json_body["user_id"], f"@bob:{SECOND}")
+
+    def test_same_localpart_accounts_are_separate(self) -> None:
+        """Profiles, filters and delayed events of @bob on each name never mix,
+        although stock Synapse keys their tables by localpart."""
+        tokens = {}
+        for name in (PRIMARY, SECOND):
+            tokens[name] = self._register("bob", name).json_body["access_token"]
+
+        for name in (PRIMARY, SECOND):
+            channel = self.make_request(
+                "PUT",
+                f"/_matrix/client/v3/profile/@bob:{name}/displayname",
+                {"displayname": f"bob of {name}"},
+                access_token=tokens[name],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+        for name in (PRIMARY, SECOND):
+            channel = self.make_request(
+                "GET", f"/_matrix/client/v3/profile/@bob:{name}/displayname"
+            )
+            self.assertEqual(channel.json_body["displayname"], f"bob of {name}")
+
+        # Both get filter id 0 without clashing, and each reads back its own
+        for name in (PRIMARY, SECOND):
+            channel = self.make_request(
+                "POST",
+                f"/_matrix/client/v3/user/@bob:{name}/filter",
+                {"room": {"timeline": {"limit": 1 if name == PRIMARY else 2}}},
+                access_token=tokens[name],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            self.assertEqual(channel.json_body["filter_id"], "0")
+        for name, limit in ((PRIMARY, 1), (SECOND, 2)):
+            channel = self.make_request(
+                "GET",
+                f"/_matrix/client/v3/user/@bob:{name}/filter/0",
+                access_token=tokens[name],
+            )
+            self.assertEqual(channel.json_body["room"]["timeline"]["limit"], limit)
 
     def test_media_uri_carries_uploader_name(self) -> None:
         tok = self._register("bob", SECOND).json_body["access_token"]
@@ -609,6 +666,55 @@ class MultiDomainAccountsTestCase(unittest.HomeserverTestCase):
             sender_name = get_domain_from_id(event.sender)
             self.assertIn(sender_name, event.signatures, event.type)
             self.assertEqual(len(event.signatures), 1, event.type)
+
+    @unittest.override_config({"max_event_delay_duration": "24h"})
+    def test_delayed_events_of_same_localpart_stay_apart(self) -> None:
+        """Both @bob accounts schedule a delayed event; each is sent as its own
+        user and listed only to its owner."""
+        toks = {}
+        rooms = {}
+        for name in (PRIMARY, SECOND):
+            toks[name] = self._register("bob", name).json_body["access_token"]
+            rooms[name] = self.helper.create_room_as(f"@bob:{name}", tok=toks[name])
+            channel = self.make_request(
+                "PUT",
+                self.helper.build_delayed_event_request_path(
+                    room_id=rooms[name], event_type="m.room.message", txn_id="d"
+                ),
+                self.helper.build_delayed_event_request_body(
+                    delay=Duration(milliseconds=900),
+                    content={"msgtype": "m.text", "body": f"later {name}"},
+                ),
+                toks[name],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+        for name in (PRIMARY, SECOND):
+            channel = self.make_request(
+                "GET",
+                "/_matrix/client/unstable/org.matrix.msc4140/delayed_events",
+                access_token=toks[name],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            delayed = channel.json_body.get("delayed_events") or (
+                channel.json_body.get("scheduled", [])
+                + channel.json_body.get("finalised", [])
+            )
+            self.assertEqual(len(delayed), 1, (name, channel.json_body))
+        self.reactor.advance(1)
+        store = self.hs.get_datastores().main
+        for name in (PRIMARY, SECOND):
+            ids = self.get_success(
+                store.db_pool.simple_select_onecol(
+                    "events", {"room_id": rooms[name]}, "event_id"
+                )
+            )
+            sent = [
+                e
+                for e in self.get_success(store.get_events_as_list(ids))
+                if e.content.get("body") == f"later {name}"
+            ]
+            self.assertEqual(len(sent), 1, name)
+            self.assertEqual(sent[0].sender, f"@bob:{name}")
 
     @unittest.override_config({"max_event_delay_duration": "24h"})
     def test_delayed_event_sent_as_its_own_user(self) -> None:
@@ -1608,6 +1714,8 @@ class MultiDomainRetireTestCase(unittest.HomeserverTestCase):
             )
         )
         self.bob_tok = self.login(self.bob, "pass")
+        # Another @bob on the primary, which retiring the second name must not touch
+        self.primary_bob = self.register_user("bob", "pass")
         self.room_id = self.helper.create_room_as(self.admin, tok=self.admin_tok)
         self.helper.invite(self.room_id, self.admin, self.bob, tok=self.admin_tok)
         self.helper.join(self.room_id, self.bob, tok=self.bob_tok)
@@ -1655,8 +1763,16 @@ class MultiDomainRetireTestCase(unittest.HomeserverTestCase):
         self.assertEqual(channel.code, 200, channel.json_body)
         self.assertEqual(channel.json_body["deleted_rows"]["users.name"], 1)
         self.assertIsNone(self.get_success(self.store.get_user_by_id(self.bob)))
-        # The primary's users are untouched, and bob's history stays
+        # The primary's users are untouched, the primary's @bob included, and
+        # bob's history stays
         self.assertIsNotNone(self.get_success(self.store.get_user_by_id(self.admin)))
+        self.assertIsNotNone(
+            self.get_success(self.store.get_user_by_id(self.primary_bob))
+        )
+        profile = self.get_success(
+            self.store.get_profileinfo(UserID.from_string(self.primary_bob))
+        )
+        self.assertEqual(profile.display_name, "bob")
         members = self.get_success(
             self.hs.get_storage_controllers().state.get_current_state_event(
                 self.room_id, "m.room.member", self.bob

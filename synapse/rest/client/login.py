@@ -266,6 +266,7 @@ class LoginRestServlet(RestServlet):
                     login_submission,
                     should_issue_refresh_token=should_issue_refresh_token,
                     request_info=request_info,
+                    server_name=self.hs.get_server_name_for_request(request),
                 )
         except KeyError:
             raise SynapseError(400, "Missing JSON keys.")
@@ -344,6 +345,7 @@ class LoginRestServlet(RestServlet):
         should_issue_refresh_token: bool = False,
         *,
         request_info: RequestInfo,
+        server_name: str | None = None,
     ) -> LoginResponse:
         """Handle non-token/saml/jwt logins
 
@@ -366,7 +368,11 @@ class LoginRestServlet(RestServlet):
             login_submission.get("user"),
         )
         canonical_user_id, callback = await self.auth_handler.validate_login(
-            login_submission, ratelimit=True
+            login_submission,
+            ratelimit=True,
+            # SynACK: a bare username means the account on the server name of the
+            # host the client logs in through
+            server_name=server_name,
         )
         result = await self._complete_login(
             canonical_user_id,

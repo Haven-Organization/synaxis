@@ -32,7 +32,7 @@ from synapse.storage.database import (
     LoggingTransaction,
 )
 from synapse.storage.engines import PostgresEngine
-from synapse.types import JsonDict, JsonMapping, UserID
+from synapse.types import JsonDict, JsonMapping, UserID, localpart_key
 from synapse.util.caches.descriptors import cached
 
 if TYPE_CHECKING:
@@ -201,7 +201,8 @@ class FilteringWorkerStore(SQLBaseStore):
                 sql,
                 (
                     user_id.to_string(),
-                    user_id.localpart,
+                    # SynACK: full user ID for users of an additional name
+                    localpart_key(user_id, self.hs.hostname),
                     filter_id,
                     bytearray(def_json),
                 ),

@@ -47,7 +47,7 @@ from synapse.storage.databases.main.stats import StatsStore
 from synapse.storage.types import Cursor
 from synapse.storage.util.id_generators import IdGenerator
 from synapse.storage.util.sequence import build_sequence_generator
-from synapse.types import JsonDict, StrCollection, UserID, UserInfo
+from synapse.types import JsonDict, StrCollection, UserID, UserInfo, localpart_key
 from synapse.util.caches.descriptors import cached
 from synapse.util.duration import Duration
 from synapse.util.iterutils import batch_iter
@@ -360,7 +360,12 @@ class RegistrationWorkerStore(StatsStore, CacheInvalidationWorkerStore):
             # while everything else uses the full mxid.
             txn.execute(
                 "INSERT INTO profiles(full_user_id, user_id, displayname) VALUES (?,?,?)",
-                (user_id, user_id_obj.localpart, create_profile_with_displayname),
+                (
+                    user_id,
+                    # SynACK: full user ID for users of an additional name
+                    localpart_key(user_id_obj, self.hs.hostname),
+                    create_profile_with_displayname,
+                ),
             )
 
         if self.hs.config.stats.stats_enabled:

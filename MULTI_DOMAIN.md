@@ -248,12 +248,20 @@ these rules so the call sites stay one-line changes.
 There are no new tables and no changes to existing ones. The following need
 code changes:
 
-- **Usernames are unique across all of our names** (decided):
-  `@alice:example.org` and `@alice:example.com` cannot both exist. Three
-  stock tables are still keyed by the localpart alone (`profiles`,
-  `user_filters`, `delayed_events`). Without this rule they would mix two
-  accounts' data, and fixing that means changing their constraints. The rule
-  also makes a bare-username login unambiguous.
+- **The same username may exist on each of our names** (decision 2,
+  revised). Three stock tables still key some data by localpart alone:
+  `profiles.user_id`, `user_filters.user_id` and
+  `delayed_events.user_localpart`. Users of the primary keep their
+  localpart there, exactly as in stock Synapse; users of an additional name
+  are stored under their full user ID (`synapse.types.localpart_key`), so
+  the two accounts never share a row. No schema changes: these are plain
+  text columns, and their unique constraints hold. Going back to stock
+  Synapse retires the additional names first, which deletes those rows.
+- **Login with a bare username** means the account on the server name of
+  the host the client logs in through, if there is one; otherwise the only
+  one of our names that has that username; otherwise the host's name. A
+  full user ID always works. (User-interactive re-authentication has no host
+  to go by; clients send the full user ID there.)
 - `user_is_local_like_pattern` (`@%:hostname`) matches only the primary.
   Its callers must match any of our names. **One of them is a data-loss bug**:
   a purge with `delete_local_events=false` (`purge_events.py:217-222`) would
@@ -319,7 +327,9 @@ Decided 2026-11-29:
 
 1. A primary name plus explicit context everywhere else (this document), not
    fully equal names.
-2. Usernames are unique across all of our names.
+2. ~~Usernames are unique across all of our names.~~ Revised 2026-11-29: the
+   same username may exist on each name (`@q:example.org` and
+   `@q:example.com` are separate accounts); see "Storage".
 3. Unsupported on additional names at first: SSO, OIDC, SAML and CAS.
    Application services are supported on every name. MAS stays primary-only
    because of its localpart-only API.

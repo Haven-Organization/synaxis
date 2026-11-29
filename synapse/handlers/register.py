@@ -208,15 +208,7 @@ class RegistrationHandler:
                 Codes.INVALID_USERNAME,
             )
 
-        # SynACK: a localpart is unique across all of our server names
-        # (MULTI_DOMAIN.md), so it is taken if it exists on any of them.
-        users = {}
-        for name in self.hs.hostnames:
-            users.update(
-                await self.store.get_users_by_id_case_insensitive(
-                    UserID(localpart, name).to_string()
-                )
-            )
+        users = await self.store.get_users_by_id_case_insensitive(user_id)
         if users:
             if not inhibit_user_in_use_error and not guest_access_token:
                 raise SynapseError(
@@ -701,15 +693,6 @@ class RegistrationHandler:
         service_id = service.id if service.is_exclusive_user(user_id) else None
 
         self.check_user_id_not_reserved_by_service(user_id, allowed_appservice=service)
-
-        # SynACK: localparts are unique across all of our server names.
-        for name in self.hs.hostnames:
-            if name != user.domain and await self.store.get_user_by_id(
-                UserID(user_localpart, name).to_string()
-            ):
-                raise SynapseError(
-                    400, "User ID already taken.", errcode=Codes.USER_IN_USE
-                )
 
         await self.register_with_store(
             user_id=user_id,

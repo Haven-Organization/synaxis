@@ -42,7 +42,7 @@ from synapse.storage.database import (
 from synapse.storage.databases.main.roommember import ProfileInfo
 from synapse.storage.engines import PostgresEngine, Sqlite3Engine
 from synapse.storage.util.id_generators import MultiWriterIdGenerator
-from synapse.types import JsonDict, JsonValue, UserID
+from synapse.types import JsonDict, JsonValue, UserID, localpart_key
 from synapse.util.json import json_encoder
 
 if TYPE_CHECKING:
@@ -288,7 +288,7 @@ class ProfileWorkerStore(SQLBaseStore):
                     FROM profiles
                     WHERE user_id = ?
                     """,
-                    (field_path, field_name, user_id.localpart),
+                    (field_path, field_name, localpart_key(user_id, self.hs.hostname)),
                 )
 
                 row = txn.fetchone()
@@ -310,7 +310,7 @@ class ProfileWorkerStore(SQLBaseStore):
                     FROM profiles
                     WHERE user_id = ?
                     """,
-                    (field_path, field_path, user_id.localpart),
+                    (field_path, field_path, localpart_key(user_id, self.hs.hostname)),
                 )
 
                 row = txn.fetchone()
@@ -698,7 +698,8 @@ class ProfileWorkerStore(SQLBaseStore):
         Args:
             user_id: The user to create the profile for.
         """
-        user_localpart = user_id.localpart
+        # SynACK: localpart for the primary's users, full ID for other names
+        user_localpart = localpart_key(user_id, self.hs.hostname)
         await self.db_pool.simple_upsert(
             table="profiles",
             keyvalues={"full_user_id": user_id.to_string()},
@@ -730,7 +731,7 @@ class ProfileWorkerStore(SQLBaseStore):
             """
             txn.execute(
                 size_sql,
-                (new_field_name, user_id.localpart),
+                (new_field_name, localpart_key(user_id, self.hs.hostname)),
             )
         else:
             size_sql = """
@@ -744,7 +745,7 @@ class ProfileWorkerStore(SQLBaseStore):
                 size_sql,
                 # This will error if field_name has double quotes in it, but that's not
                 # possible due to the grammar.
-                (f'$."{new_field_name}"', user_id.localpart),
+                (f'$."{new_field_name}"', localpart_key(user_id, self.hs.hostname)),
             )
         row = cast("tuple[int | None, int | None, int | None] | None", txn.fetchone())
         # The user may have no profile row at all; treat as an empty profile.
@@ -804,7 +805,7 @@ class ProfileWorkerStore(SQLBaseStore):
             self.db_pool.simple_upsert_txn(
                 txn,
                 table="profiles",
-                keyvalues={"user_id": user_id.localpart},
+                keyvalues={"user_id": localpart_key(user_id, self.hs.hostname)},
                 values={
                     field_name: new_value,
                     "full_user_id": user_id.to_string(),
@@ -827,7 +828,7 @@ class ProfileWorkerStore(SQLBaseStore):
                         DO UPDATE SET full_user_id = EXCLUDED.full_user_id, fields = COALESCE(profiles.fields, '{}'::jsonb) || EXCLUDED.fields
                     """,
                     (
-                        user_id.localpart,
+                        localpart_key(user_id, self.hs.hostname),
                         user_id.to_string(),
                         field_name,
                         # Pass as a JSON object since we have passing bytes disabled
@@ -849,7 +850,7 @@ class ProfileWorkerStore(SQLBaseStore):
                         DO UPDATE SET full_user_id = EXCLUDED.full_user_id, fields = JSON_SET(COALESCE(profiles.fields, '{}'), ?, JSON(?))
                     """,
                     (
-                        user_id.localpart,
+                        localpart_key(user_id, self.hs.hostname),
                         user_id.to_string(),
                         field_name,
                         canonical_value,
@@ -1137,7 +1138,7 @@ class ProfileWorkerStore(SQLBaseStore):
                     UPDATE profiles SET fields = fields - ?
                     WHERE user_id = ?
                     """,
-                    (field_name, user_id.localpart),
+                    (field_name, localpart_key(user_id, self.hs.hostname)),
                 )
             else:
                 txn.execute(
@@ -1146,7 +1147,7 @@ class ProfileWorkerStore(SQLBaseStore):
                     WHERE user_id = ?
                     """,
                     # This will error if field_name has double quotes in it.
-                    (f'$."{field_name}"', user_id.localpart),
+                    (f'$."{field_name}"', localpart_key(user_id, self.hs.hostname)),
                 )
 
             if not self._include_profile_updates_in_sync:
