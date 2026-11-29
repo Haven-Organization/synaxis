@@ -1,0 +1,272 @@
+# Multi-domain SynACK (design, branch `multi-domain`)
+
+Status: design, nothing implemented. Based on SynACK `a35b7236a8` (Synapse
+v1.166.0). Not deployed anywhere; the first live test will use new test
+subdomains, never a production server.
+
+## Goal
+
+One SynACK deployment (one database, one media store, the usual workers) is
+the homeserver for several Matrix server names at once, for example
+`example.org` and `example.com`:
+
+- Each name is a full Matrix homeserver to clients and to federation: its own
+  users, its own signing key, its own `/.well-known`, joins and leaves rooms on
+  its own.
+- Nothing is stored twice. A room that users of several of our names are in
+  exists once: one copy of each event, one copy of each media file, one row per
+  user.
+- The names never federate with each other. They share the database, so a
+  message sent by `@a:example.org` is visible to `@b:example.com` the
+  moment it is persisted.
+
+## Constraints
+
+1. **Stay close to stock Synapse.** Same code structure, narrow edits, and no
+   changes to existing tables. Upstream merges must stay manageable.
+2. **Migration in and out stays possible.** A stock Synapse database works
+   unchanged as a multi-domain database. The primary name keeps behaving
+   exactly like stock `server_name`.
+3. **Mistakes must be loud.** A forgotten spot must not silently act as the
+   wrong domain.
+
+## Core model
+
+### Names
+
+- `server_name` stays as it is and is the **primary** name.
+- A new option lists the **additional** names, each with its own signing key
+  and its own public base URL:
+
+  ```yaml
+  server_name: example.org
+  signing_key_path: /etc/synapse/example.org.signing.key
+  additional_server_names:
+    - server_name: example.com
+      signing_key_path: /etc/synapse/example.com.signing.key
+      public_baseurl: https://matrix.example.com/
+  ```
+
+- The primary is a storage and compatibility detail, not a default identity.
+  It is used only for:
+  - the stock `server_name` meaning: startup checks, the replication
+    deployment name, metrics labels, macaroon location;
+  - a short, documented list of operations that have no domain context
+    (acting as a notary key server, URL previews, remote media fetched for an
+    unauthenticated request, a request with an unknown Host header).
+
+  Everything that acts for a user, a room or an addressed name derives the name
+  from that context and never reads `hs.hostname`.
+
+### "Ours" versus "which of ours"
+
+The audit (see "Audit") sorts every single-name assumption into three kinds:
+
+- **Ours?** `is_mine`, `is_mine_id`, `is_mine_server_name` (`synapse/server.py`)
+  become set lookups. About 250 call sites are fixed by that alone. About 35
+  places compare with `hs.hostname` directly or exclude "ourselves" from a
+  host list; they change to the same set test.
+- **Which of ours?** About 60 places pick an identity: signing, transaction
+  and EDU origin, user-ID construction, mxc URIs, room IDs and aliases. The
+  rule for each:
+
+  | Context | Name used |
+  | --- | --- |
+  | An event | the sender's domain |
+  | An EDU (typing, receipts, presence, device lists, to-device) | the domain of the user it is about |
+  | A client request | the authenticated user's domain; before login, the Host header |
+  | An inbound federation request | the `destination` it was signed for |
+  | An outbound request about a room (backfill, state, missing events) | a name of ours that is joined to the room |
+  | No context (documented list only) | the primary |
+
+- **Structural.** About 15 items need real redesign; they are covered below.
+
+A helper, `hs.get_server_name_for(user_id | room_id | request)`, centralises
+these rules so the call sites stay one-line changes.
+
+## Design by area
+
+### Keys and signing
+
+- Signing keys become a map from name to keys (`hs.signing_keys[name]`).
+  `hs.signing_key` stays as the primary's key for untouched code.
+- `EventBuilder` signs with the sender's domain and key. Event IDs for room
+  versions 1 and 2, and pre-MSC4291 room IDs, embed the creator's or sender's
+  domain.
+- `MatrixFederationHttpClient` takes an `origin` for each request, which picks
+  the X-Matrix origin and the key. The transport client methods pass it
+  through.
+- Countersignatures sign as the right name:
+  - restricted-join authorisation as the authorising user's domain;
+  - inbound invites as the invitee's domain;
+  - third-party invite exchange as the inviter's domain.
+- `/_matrix/key/v2/server` answers for the name in the Host header.
+- **Security fix, first item of phase 0:** `Keyring._local_verify_keys` is
+  keyed by key ID only. Once our names are a set, a signature by any local key
+  would verify as any local name. Key it by `(server_name, key_id)`.
+- Notary duties (`/_matrix/key/v2/query`) stay on the primary identity.
+
+### Inbound federation
+
+- The request verifier rebuilds the signed JSON with
+  `destination = hs.hostname` (`federation/transport/server/_base.py:86`), so
+  every request addressed to an additional name fails verification today. It
+  must use the header's `destination` (falling back to the Host header for old
+  senders), and pass the addressed name on to the servlets.
+- When both of our names are in a room, every remote sends everything twice,
+  once to each name. This cannot be prevented, but it must be handled:
+  - `_active_transactions` is keyed by origin. The second concurrent
+    transaction gets a 429 and the remote backs off that name. Key it by
+    `(origin, destination)`.
+  - Transaction dedup (`received_transactions`, the response cache) is keyed by
+    `(origin, txn_id)`. Senders that number transactions per destination would
+    have the second copy silently dropped. Key the cache by
+    `(origin, destination, txn_id)`. In the table, store the transaction ID
+    prefixed with the destination for additional names only, so the schema and
+    the primary's rows stay stock.
+  - Duplicate PDUs collapse by event ID. Duplicate EDUs are idempotent
+    (typing, receipts, presence) or deduplicated by stream ID (device lists).
+
+### Outbound federation
+
+- Never send to ourselves. Every "hosts in the room minus us" drops all of our
+  names (`federation/sender/__init__.py:827`, `handlers/device.py:1184,1319`,
+  and the rest of the self-exclusion sites).
+- **Remote servers reject an EDU unless its origin is the domain of the user
+  it concerns**, so a transaction cannot mix EDUs of two of our names.
+  - Keep one `PerDestinationQueue` per remote server. Sharding, the single
+    transaction in flight, backoff and PDU catch-up stay per destination, as
+    they are today.
+  - Inside the queue, bucket pending EDUs by origin. Each iteration sends one
+    transaction per origin that has data, one after another.
+  - PDUs ride in the transaction whose origin is the sender's domain.
+  - Device-list and to-device outboxes keep their per-destination cursor. A
+    batch is read by destination, split by the user's domain, and the cursor
+    advances only after every per-origin transaction in the batch succeeded.
+    No outbox table changes.
+- Outbound requests that only know a room (backfill, `/state_ids`,
+  `/get_missing_events`, `/event`) sign as a name of ours that is joined to the
+  room, because remotes answer only servers in the room and filter history by
+  the requesting server.
+- Gotcha: backoff is per destination, so a remote that rejects only one of our
+  names (an ACL, for instance) also slows the other. Accepted for now.
+
+### Rooms and membership
+
+- New helper: "is any of our names joined to this room", answered from
+  `local_current_membership`. Two callers that today ask with the single
+  hostname would corrupt state if left alone:
+  - `handlers/federation.py:685`: decides whether `clean_room_for_join` wipes
+    the room's forward extremities;
+  - `handlers/federation_event.py:257`: drops every inbound PDU of a room once
+    the primary has left, even while another of our names is joined.
+- **A second name joining a room we already have is a local join.** Synapse
+  already chooses a local join when it is in the room. The join event is built
+  on our current extremities and signed by the joiner's domain, so it is valid
+  for every other server. It is sent out in a transaction whose origin is the
+  joining name. After that, remotes see the new name as a member and start
+  sending to it too. No `send_join` round trip and no second copy of the
+  state. The remote-join path stays for partial-state rooms and for restricted
+  rooms that none of our joined names can authorise.
+- Restricted rooms: the authorising user may be on any of our names; the join
+  is co-signed as that user's domain.
+- Leaving: the last user of one name leaving is an ordinary local event. The
+  room is dropped only when no name of ours is left in it.
+- **Server ACLs.** An ACL can ban one of our names but not the other. Remotes
+  enforce ACLs only on the transaction origin, and our single copy of the room
+  would diverge from theirs. So events whose sender's domain is denied by the
+  room's ACL are refused locally, before they are created.
+- Visibility (`filter_events_for_server`) takes the set of our names where it
+  filters for "us".
+
+### Accounts and clients
+
+- Registration, availability checks, login with a bare username, guest
+  accounts and shared-secret registration use the Host header's name.
+  `register_user` gains a `server_name` argument. That also fixes an admin-API
+  trap: `PUT /_synapse/admin/v2/users/@x:example.com` would otherwise
+  create `@x:example.org`.
+- `home_server` in register and login responses, OpenID `matrix_server_name`,
+  and `/.well-known/matrix/{client,server}` follow the user's or Host's name.
+- Media uploaded by a user gets an mxc URI with that user's domain.
+  `local_media_repository` has no origin column, so `mxc://example.org/X` and
+  `mxc://example.com/X` resolve to the same file. That is harmless, and it
+  is the reason media is never duplicated.
+- Unsupported on additional names at first, refused with a clear error: SSO,
+  OIDC, SAML and CAS logins; MAS delegated auth (its API only carries a
+  localpart); application services.
+
+### Storage
+
+There are no new tables and no changes to existing ones. The following need
+code changes:
+
+- **Usernames are unique across all of our names** (proposed decision 2):
+  `@alice:example.org` and `@alice:example.com` cannot both exist. Three
+  stock tables are still keyed by the localpart alone (`profiles`,
+  `user_filters`, `delayed_events`). Without this rule they would mix two
+  accounts' data, and fixing that means changing their constraints. The rule
+  also makes a bare-username login unambiguous.
+- `user_is_local_like_pattern` (`@%:hostname`) matches only the primary.
+  Its callers must match any of our names. **One of them is a data-loss bug**:
+  a purge with `delete_local_events=false` (`purge_events.py:217-222`) would
+  delete the events of users on additional names.
+- Media retention keeps avatars by the prefix `mxc://<hostname>/` and would
+  delete additional names' avatars (`storage/databases/main/media_repository.py:420`).
+- The startup check (`storage/databases/main/__init__.py:400-424`) must accept
+  any configured name.
+- Background updates that use the single hostname (profiles and filters
+  `full_user_id`, local membership, the re-sign job) have finished long ago on
+  any existing database. They keep the primary.
+
+### Workers and replication
+
+- The replication handshake, the Redis channel prefix and every metrics label
+  keep the primary name as the deployment name.
+- Federation sender sharding stays by destination.
+
+## Migration
+
+- **In:** a stock Synapse database becomes the primary name. Add
+  `additional_server_names` and restart.
+- **Out, keeping only the primary:** deactivate and purge the users of
+  additional names (or have them leave their rooms), remove the option, and
+  install stock Synapse. Stock Synapse would treat leftover rows of additional
+  names as remote data, so the purge comes first. A purge tool is part of
+  phase 4.
+- **Out, splitting a name to its own stock server:** export its users to a new
+  server. Rooms it shares with the other names are then stored twice. That is
+  unavoidable, and is what this design exists to prevent.
+
+## Phases
+
+| Phase | What | Done when |
+| --- | --- | --- |
+| 0 | Config and keys: `additional_server_names`, the name-to-key map, set-based `is_mine*`, the keyring fix, per-Host key endpoint and well-knowns, inbound verification with the addressed name, self-exclusion everywhere, the "any of our names in the room" helper | With one name, the full test suite passes unchanged. With two names, each serves its own keys |
+| 1 | Accounts on additional names: registration, login, media URIs, user directory, localpart uniqueness | Users of both names chat in rooms that have no other server |
+| 2 | Outbound identity: per-sender event signing, `origin` through the federation client, per-origin transactions and EDUs, membership handshakes and countersignatures | An additional-name user joins and talks in a room on a separate stock Synapse |
+| 3 | Shared rooms: local join of a second name, inbound dedup and concurrency keys, ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
+| 4 | Hardening: LIKE patterns, purge, media retention, run the main test suites with users on an additional name, the purge tool for migrating out | Ready for the live test |
+
+Testing:
+
+- unit tests per phase;
+- a local federation lab: this branch plus a stock Synapse, in containers on
+  one host, with test certificates;
+- then the live test on new subdomains.
+
+## Open decisions
+
+1. Primary plus explicit context (this document) versus fully equal names.
+2. Usernames unique across all of our names (proposed).
+3. Which features are unsupported on additional names at first: SSO and
+   friends, MAS, application services (proposed: all three).
+4. User directory: whether users of one name see users of the other as local.
+5. Server notices and auto-join: one notices user for every name, or one per
+   name.
+
+## Audit
+
+The inventory this design is based on (four read-only audits, with file and
+line references at `a35b7236a8`) is kept outside the repository in
+`../multi-domain-notes/`.
