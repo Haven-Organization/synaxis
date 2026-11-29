@@ -162,7 +162,13 @@ class RegistrationHandler:
         guest_access_token: str | None = None,
         assigned_user_id: str | None = None,
         inhibit_user_in_use_error: bool = False,
+        server_name: str | None = None,
     ) -> None:
+        """
+        Args:
+            server_name: SynACK: which of our server names the user would be on.
+                Defaults to the primary.
+        """
         if types.contains_invalid_mxid_characters(localpart):
             raise SynapseError(
                 400,
@@ -181,7 +187,7 @@ class RegistrationHandler:
                 400, "User ID may not begin with _", Codes.INVALID_USERNAME
             )
 
-        user = UserID(localpart, self.hs.hostname)
+        user = UserID(localpart, server_name or self.hs.hostname)
         user_id = user.to_string()
 
         if assigned_user_id:
@@ -202,7 +208,15 @@ class RegistrationHandler:
                 Codes.INVALID_USERNAME,
             )
 
-        users = await self.store.get_users_by_id_case_insensitive(user_id)
+        # SynACK: a localpart is unique across all of our server names
+        # (MULTI_DOMAIN.md), so it is taken if it exists on any of them.
+        users = {}
+        for name in self.hs.hostnames:
+            users.update(
+                await self.store.get_users_by_id_case_insensitive(
+                    UserID(localpart, name).to_string()
+                )
+            )
         if users:
             if not inhibit_user_in_use_error and not guest_access_token:
                 raise SynapseError(
@@ -241,6 +255,7 @@ class RegistrationHandler:
         user_agent_ips: list[tuple[str, str]] | None = None,
         auth_provider_id: str | None = None,
         approved: bool = False,
+        server_name: str | None = None,
     ) -> str:
         """Registers a new client on the server.
 
@@ -269,12 +284,20 @@ class RegistrationHandler:
             auth_provider_id: The SSO IdP the user used, if any.
             approved: True if the new user should be considered already
                 approved by an administrator.
+            server_name: SynACK: which of our server names to register the user on.
+                Defaults to the primary.
         Returns:
             The registered user_id.
         Raises:
             SynapseError if there was a problem registering.
         """
         bind_emails = bind_emails or []
+        if server_name is None:
+            server_name = self.hs.hostname
+        elif not self.hs.is_mine_server_name(server_name):
+            raise SynapseError(
+                400, f"{server_name} is not a server name of this homeserver"
+            )
 
         await self.check_registration_ratelimit(address)
 
@@ -306,11 +329,15 @@ class RegistrationHandler:
             await self.auth_blocking.check_auth_blocking(threepid=threepid)
 
         if localpart is not None:
-            await self.check_username(localpart, guest_access_token=guest_access_token)
+            await self.check_username(
+                localpart,
+                guest_access_token=guest_access_token,
+                server_name=server_name,
+            )
 
             was_guest = guest_access_token is not None
 
-            user = UserID(localpart, self.hs.hostname)
+            user = UserID(localpart, server_name)
             user_id = user.to_string()
 
             if was_guest:
@@ -353,7 +380,7 @@ class RegistrationHandler:
                     raise SynapseError(500, "Unable to find a suitable guest user ID")
 
                 generated_localpart = await self.store.generate_user_id()
-                user = UserID(generated_localpart, self.hs.hostname)
+                user = UserID(generated_localpart, server_name)
                 user_id = user.to_string()
                 self.check_user_id_not_reserved_by_service(user_id)
                 if generate_display_name:
@@ -653,11 +680,16 @@ class RegistrationHandler:
     async def appservice_register(
         self, user_localpart: str, as_token: str
     ) -> tuple[str, ApplicationService]:
-        user = UserID(user_localpart, self.hs.hostname)
-        user_id = user.to_string()
         service = self.store.get_app_service_by_token(as_token)
         if not service:
             raise InvalidClientTokenError()
+        # SynACK: an application service's users are on its sender's server name,
+        # if that is one of ours (stock: always the primary).
+        server_name = service.sender.domain
+        if not self.hs.is_mine_server_name(server_name):
+            server_name = self.hs.hostname
+        user = UserID(user_localpart, server_name)
+        user_id = user.to_string()
         if not service.is_interested_in_user(user_id):
             raise SynapseError(
                 400,
@@ -668,6 +700,15 @@ class RegistrationHandler:
         service_id = service.id if service.is_exclusive_user(user_id) else None
 
         self.check_user_id_not_reserved_by_service(user_id, allowed_appservice=service)
+
+        # SynACK: localparts are unique across all of our server names.
+        for name in self.hs.hostnames:
+            if name != user.domain and await self.store.get_user_by_id(
+                UserID(user_localpart, name).to_string()
+            ):
+                raise SynapseError(
+                    400, "User ID already taken.", errcode=Codes.USER_IN_USE
+                )
 
         await self.register_with_store(
             user_id=user_id,

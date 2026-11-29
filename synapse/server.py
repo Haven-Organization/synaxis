@@ -709,18 +709,40 @@ class HomeServer(metaclass=abc.ABCMeta):
         """Determines whether a server name refers to this homeserver."""
         return server_name in self.hostnames
 
-    def get_server_name_for_request(self, request: "IRequest") -> str:
+    def get_server_name_for_request(
+        self, request: "IRequest", strict: bool = False
+    ) -> str:
         """SynACK: which of our server names an HTTP request is addressed to.
 
         Decided by the host the request was sent to (`additional_server_names`
         `hosts`). Unknown hosts address the primary name, as in stock Synapse.
         Only for requests without better context: an authenticated user's own
         domain, or a federation request's signed destination, take precedence.
+
+        Args:
+            strict: refuse a request to an unknown host instead of assuming the
+                primary, if additional server names are configured. For
+                operations that would otherwise act on the wrong name, such as
+                creating an account.
+
+        Raises:
+            SynapseError: `strict` and the host addresses none of our names.
         """
         host = request.getRequestHostname().decode("ascii", "replace").lower()
         server_name = self.config.multi_domain.server_name_by_host.get(host)
         if server_name is None:
             self.get_multi_domain_handler().note_unknown_host(host)
+            if strict and self.config.multi_domain.additional_server_names:
+                from synapse.api.errors import Codes, SynapseError
+
+                raise SynapseError(
+                    400,
+                    f"This homeserver serves several server names, and the host "
+                    f"{host!r} this request was sent to is none of them. If you "
+                    "run this server: check that the reverse proxy passes the "
+                    "Host header through.",
+                    Codes.UNKNOWN,
+                )
             return self.hostname
         return server_name
 

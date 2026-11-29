@@ -138,10 +138,15 @@ class LoginRestServlet(RestServlet):
 
     def on_GET(self, request: SynapseRequest) -> tuple[int, JsonDict]:
         flows: list[JsonDict] = []
-        if self.jwt_enabled:
+        # SynACK: SSO, CAS and JWT logins are only available on the primary
+        # server name for now (MULTI_DOMAIN.md), so they are not advertised to
+        # clients of the others.
+        primary = self.hs.get_server_name_for_request(request) == self.hs.hostname
+
+        if self.jwt_enabled and primary:
             flows.append({"type": LoginRestServlet.JWT_TYPE})
 
-        if self.cas_enabled:
+        if self.cas_enabled and primary:
             # we advertise CAS for backwards compat, though MSC1721 renamed it
             # to SSO.
             flows.append({"type": LoginRestServlet.CAS_TYPE})
@@ -149,7 +154,7 @@ class LoginRestServlet(RestServlet):
         # The login token flow requires m.login.token to be advertised.
         support_login_token_flow = self._get_login_token_enabled
 
-        if self.cas_enabled or self.saml2_enabled or self.oidc_enabled:
+        if primary and (self.cas_enabled or self.saml2_enabled or self.oidc_enabled):
             flows.append(
                 {
                     "type": LoginRestServlet.SSO_TYPE,
@@ -310,7 +315,12 @@ class LoginRestServlet(RestServlet):
         if user.startswith("@"):
             qualified_user_id = user
         else:
-            qualified_user_id = UserID(user, self.hs.hostname).to_string()
+            # SynACK: an application service's users are on its sender's name, if
+            # that is one of ours (stock: always the primary).
+            server_name = appservice.sender.domain
+            if not self.hs.is_mine_server_name(server_name):
+                server_name = self.hs.hostname
+            qualified_user_id = UserID(user, server_name).to_string()
 
         if not appservice.is_interested_in_user(qualified_user_id):
             raise LoginError(403, "Invalid access_token", errcode=Codes.FORBIDDEN)
@@ -452,7 +462,7 @@ class LoginRestServlet(RestServlet):
                 # actually log in, so we don't want to create a device/access token.
                 return LoginResponse(
                     user_id=user_id,
-                    home_server=self.hs.hostname,
+                    home_server=get_domain_from_id(user_id),
                 )
 
         initial_display_name = login_submission.get("initial_device_display_name")
@@ -489,7 +499,7 @@ class LoginRestServlet(RestServlet):
         result = LoginResponse(
             user_id=user_id,
             access_token=access_token,
-            home_server=self.hs.hostname,
+            home_server=get_domain_from_id(user_id),
             device_id=device_id,
         )
 
@@ -653,12 +663,24 @@ class SsoRedirectServlet(RestServlet):
         # make sure that the relevant handlers are instantiated, so that they
         # register themselves with the main SSOHandler.
         _load_sso_handlers(hs)
+        self._hs = hs
         self._sso_handler = hs.get_sso_handler()
         self._public_baseurl = hs.config.server.public_baseurl
 
     async def on_GET(self, request: SynapseRequest, idp_id: str | None = None) -> None:
         if not self._public_baseurl:
             raise SynapseError(400, "SSO requires a valid public_baseurl")
+
+        # SynACK: SSO creates and logs in accounts on the primary server name only
+        # (MULTI_DOMAIN.md); refuse it for the others rather than log users in
+        # with an account on a name they did not ask for.
+        server_name = self._hs.get_server_name_for_request(request)
+        if server_name != self._hs.hostname:
+            raise SynapseError(
+                400,
+                f"Single sign-on is not available for {server_name} on this homeserver",
+                Codes.UNRECOGNIZED,
+            )
 
         # if this isn't the expected hostname, redirect to the right one, so that we
         # get our cookies back.

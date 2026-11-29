@@ -59,7 +59,7 @@ from synapse.http.servlet import (
 from synapse.http.site import SynapseRequest
 from synapse.metrics import SERVER_NAME_LABEL, threepid_send_requests
 from synapse.push.mailer import Mailer
-from synapse.types import JsonDict
+from synapse.types import JsonDict, get_domain_from_id
 from synapse.types.rest.client import UserInteractiveAuthBody
 from synapse.util.duration import Duration
 from synapse.util.msisdn import phone_number_to_msisdn
@@ -383,7 +383,11 @@ class UsernameAvailabilityRestServlet(RestServlet):
 
             username = parse_string(request, "username", required=True)
 
-            await self.registration_handler.check_username(username)
+            # SynACK: on the server name of the host the request was sent to.
+            await self.registration_handler.check_username(
+                username,
+                server_name=self.hs.get_server_name_for_request(request, strict=True),
+            )
 
             return 200, {"available": True}
 
@@ -482,7 +486,11 @@ class RegisterRestServlet(RestServlet):
         kind = parse_string(request, "kind", default="user")
 
         if kind == "guest":
-            ret = await self._do_guest_registration(body, address=client_addr)
+            ret = await self._do_guest_registration(
+                body,
+                address=client_addr,
+                server_name=self.hs.get_server_name_for_request(request, strict=True),
+            )
             return ret
         elif kind != "user":
             raise UnrecognizedRequestError(
@@ -547,6 +555,11 @@ class RegisterRestServlet(RestServlet):
         if not self._registration_enabled:
             raise SynapseError(403, "Registration has been disabled", Codes.FORBIDDEN)
 
+        # SynACK: the account is created on the server name of the host the
+        # request was sent to; an unknown host is refused rather than assumed to
+        # be the primary (MULTI_DOMAIN.md).
+        server_name = self.hs.get_server_name_for_request(request, strict=True)
+
         # For regular registration, convert the provided username to lowercase
         # before attempting to register it. This should mean that people who try
         # to register with upper-case in their usernames don't get a nasty surprise.
@@ -559,6 +572,10 @@ class RegisterRestServlet(RestServlet):
 
         # Check if this account is upgrading from a guest account.
         guest_access_token = body.get("guest_access_token", None)
+        if isinstance(guest_access_token, str):
+            # SynACK: a guest is upgraded on the server name it already has.
+            guest = await self.auth.get_user_by_access_token(guest_access_token)
+            server_name = guest.user.domain
 
         # Pull out the provided password and do basic sanity checks early.
         #
@@ -602,6 +619,7 @@ class RegisterRestServlet(RestServlet):
                 guest_access_token=guest_access_token,
                 assigned_user_id=registered_user_id,
                 inhibit_user_in_use_error=self._inhibit_user_in_use_error,
+                server_name=server_name,
             )
 
         # Check if the user-interactive authentication flows are complete, if
@@ -735,6 +753,7 @@ class RegisterRestServlet(RestServlet):
                 default_display_name=display_name,
                 address=client_addr,
                 user_agent_ips=entries,
+                server_name=server_name,
             )
             # Necessary due to auth checks prior to the threepid being
             # written to the db
@@ -838,7 +857,7 @@ class RegisterRestServlet(RestServlet):
         """
         result: JsonDict = {
             "user_id": user_id,
-            "home_server": self.hs.hostname,
+            "home_server": get_domain_from_id(user_id),
         }
         # We don't want to log the user in if we're going to deny them access because
         # they need to be approved first.
@@ -871,12 +890,15 @@ class RegisterRestServlet(RestServlet):
         return result
 
     async def _do_guest_registration(
-        self, params: JsonDict, address: str | None = None
+        self,
+        params: JsonDict,
+        address: str | None = None,
+        server_name: str | None = None,
     ) -> tuple[int, JsonDict]:
         if not self.hs.config.registration.allow_guest_access:
             raise SynapseError(403, "Guest access is disabled")
         user_id = await self.registration_handler.register_user(
-            make_guest=True, address=address
+            make_guest=True, address=address, server_name=server_name
         )
 
         # we don't allow guests to specify their own device_id, because
@@ -896,7 +918,7 @@ class RegisterRestServlet(RestServlet):
             "user_id": user_id,
             "device_id": device_id,
             "access_token": access_token,
-            "home_server": self.hs.hostname,
+            "home_server": get_domain_from_id(user_id),
         }
 
         if valid_until_ms is not None:

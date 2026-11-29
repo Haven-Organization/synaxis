@@ -59,6 +59,7 @@ class DelayedEventsHandler:
         self._store = hs.get_datastores().main
         self._storage_controllers = hs.get_storage_controllers()
         self._config = hs.config
+        self._hostnames = hs.hostnames
         self._clock = hs.get_clock()
         self._auth = hs.get_auth()
         self._event_creation_handler = hs.get_event_creation_handler()
@@ -413,7 +414,14 @@ class DelayedEventsHandler:
         event: DelayedEventDetails,
         txn_id: str | None = None,
     ) -> None:
+        # SynACK: delayed events are stored by localpart alone, which is unique
+        # across all of our server names (MULTI_DOMAIN.md). Find its name.
         user_id = UserID(event.user_localpart, self._config.server.server_name)
+        for server_name in self._hostnames:
+            candidate = UserID(event.user_localpart, server_name)
+            if await self._store.get_user_by_id(candidate.to_string()):
+                user_id = candidate
+                break
         user_id_str = user_id.to_string()
         room_id_str = event.room_id.to_string()
         # Create a new requester from what data is currently available

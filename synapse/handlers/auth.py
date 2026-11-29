@@ -1269,10 +1269,7 @@ class AuthHandler:
         if not username:
             raise SynapseError(400, "User identifier is missing 'user' key")
 
-        if username.startswith("@"):
-            qualified_user_id = username
-        else:
-            qualified_user_id = UserID(username, self.hs.hostname).to_string()
+        qualified_user_id = await self._qualify_login_username(username)
 
         # Check if we've hit the failed ratelimit (but don't update it)
         if ratelimit:
@@ -1292,6 +1289,24 @@ class AuthHandler:
                     None, qualified_user_id.lower()
                 )
             raise
+
+    async def _qualify_login_username(self, username: str) -> str:
+        """The full user ID for a username given at login.
+
+        SynACK: a bare localpart is unique across all of our server names
+        (MULTI_DOMAIN.md), so it belongs to whichever name has an account with
+        it. If none has, the primary is used, as in stock Synapse.
+        """
+        if username.startswith("@"):
+            return username
+        if len(self.hs.hostnames) > 1:
+            for server_name in sorted(
+                self.hs.hostnames, key=lambda n: (n != self.hs.hostname, n)
+            ):
+                user_id = UserID(username, server_name).to_string()
+                if await self.store.get_users_by_id_case_insensitive(user_id):
+                    return user_id
+        return UserID(username, self.hs.hostname).to_string()
 
     async def _validate_userid_login(
         self,
@@ -1314,10 +1329,7 @@ class AuthHandler:
             SynapseError if there was a problem with the request
             LoginError if there was an authentication problem.
         """
-        if username.startswith("@"):
-            qualified_user_id = username
-        else:
-            qualified_user_id = UserID(username, self.hs.hostname).to_string()
+        qualified_user_id = await self._qualify_login_username(username)
 
         login_type = login_submission.get("type")
         # we already checked that we have a valid login type

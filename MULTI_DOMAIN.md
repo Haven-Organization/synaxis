@@ -1,6 +1,6 @@
 # Multi-domain SynACK (design, branch `multi-domain`)
 
-Status: phase 0 implemented (see "Phases"); the rest is design. Based on SynACK `a35b7236a8` (Synapse
+Status: phases 0 and 1 implemented (see "Phases"); the rest is design. Based on SynACK `a35b7236a8` (Synapse
 v1.166.0). Not deployed anywhere; the first live test will use new test
 subdomains, never a production server.
 
@@ -289,7 +289,7 @@ code changes:
 | Phase | What | Done when |
 | --- | --- | --- |
 | 0 (done) | Config and keys: `additional_server_names`, the name-to-key map, set-based `is_mine*`, the keyring fix, per-Host key endpoint and well-knowns, inbound verification with the addressed name, self-exclusion everywhere, the "any of our names in the room" helper | With one name, the full test suite passes unchanged. With two names, each serves its own keys |
-| 1 | Accounts on additional names: registration, login, media URIs, user directory, localpart uniqueness | Users of both names chat in rooms that have no other server |
+| 1 (done) | Accounts on additional names: registration, login, media URIs, user directory, localpart uniqueness | Users of both names chat in rooms that have no other server |
 | 2 | Outbound identity: per-sender event signing, `origin` through the federation client, per-origin transactions and EDUs, membership handshakes and countersignatures | An additional-name user joins and talks in a room on a separate stock Synapse |
 | 3 | Shared rooms: local join of a second name, inbound dedup and concurrency keys, ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
 | 4 | Hardening: LIKE patterns, purge, media retention, run the main test suites with users on an additional name, the purge tool for migrating out | Ready for the live test |
@@ -355,3 +355,33 @@ line references at `a35b7236a8`) is kept outside the repository in
   the unknown-host warning, and the log line listing every name and its hosts.
   `synapse/rest/admin/multi_domain.py` (new): the status admin API.
 - Tests: `tests/test_multi_domain.py`.
+
+### Phase 1
+
+- Registration (`RegistrationHandler.register_user` and `check_username` take
+  a `server_name`): the client API and username availability use the
+  request's host and **refuse unknown hosts** when additional names are
+  configured; guests are upgraded on the name they have; the admin API
+  `PUT /_synapse/admin/v2/users/<user_id>` creates the user on the name in
+  the user ID; shared-secret registration uses the request's host, with
+  unknown hosts (a localhost URL) meaning the primary as in stock.
+- A localpart is unique across all of our names: availability and
+  registration check every name, application service registrations too.
+- Login with a bare username finds the name that has the account (it is
+  unique), so the host does not matter; `home_server` and `well_known` in
+  register and login responses describe the user's own name.
+- Application services: the optional registration key `synack_server_name`
+  puts the sender and its users on another of our names; a name that is not
+  ours is a startup error. A sender on a foreign domain keeps stock behaviour
+  (users on the primary).
+- Uploads get `mxc://<uploader's name>/<id>`; the file resolves under every
+  one of our names.
+- The user directory is separate per name: `search_all_users` and
+  `exclude_remote_users` treat users of our other names like remote users,
+  found through public or shared rooms; `prefer_local_users` ranks the
+  searcher's own name first.
+- Delayed events (stored by localpart) are sent as the user on its own name.
+- SSO, CAS and JWT logins are not advertised for additional names, and the
+  SSO redirect is refused there.
+- Not yet: the module API's `get_qualified_user_id` and password-provider
+  modules still qualify bare usernames with the primary.

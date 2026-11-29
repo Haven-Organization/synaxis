@@ -16,18 +16,21 @@ from signedjson.key import encode_verify_key_base64, get_verify_key
 from twisted.internet.testing import MemoryReactor
 from twisted.web.resource import Resource
 
+from synapse.api.constants import APP_SERVICE_REGISTRATION_TYPE
 from synapse.api.errors import SynapseError
+from synapse.appservice import ApplicationService
 from synapse.config._base import ConfigError
 from synapse.config.homeserver import HomeServerConfig
 from synapse.crypto.keyring import VerifyJsonRequest
 from synapse.rest import admin
-from synapse.rest.client import login
+from synapse.rest.client import login, media, register, room, user_directory
 from synapse.rest.key.v2 import KeyResource
 from synapse.rest.key.v2.local_key_resource import LocalKey
 from synapse.rest.well_known import well_known_resource
 from synapse.server import HomeServer
-from synapse.types import JsonDict
+from synapse.types import JsonDict, UserID, get_domain_from_id
 from synapse.util.clock import Clock
+from synapse.util.duration import Duration
 
 from tests import unittest
 from tests.server import FakeChannel
@@ -379,3 +382,299 @@ class SingleDomainIsQuietTestCase(unittest.HomeserverTestCase):
         self.assertFalse(handler.enabled)
         handler.note_unknown_host("anything.example")
         self.assertEqual(handler.unknown_hosts, {})
+
+
+class MultiDomainAccountsTestCase(unittest.HomeserverTestCase):
+    """Phase 1: accounts on additional server names."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        register.register_servlets,
+        room.register_servlets,
+        user_directory.register_servlets,
+        media.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        config["user_directory"] = {"enabled": True, "search_all_users": True}
+        # Re-enable user directory updates (off in the test default config)
+        config["update_user_directory_from_worker"] = None
+        return config
+
+    def create_resource_dict(self) -> dict[str, Resource]:
+        resources = super().create_resource_dict()
+        resources["/_matrix/media"] = self.hs.get_media_repository_resource()
+        return resources
+
+    def _register(self, username: str, host: str) -> FakeChannel:
+        return self.make_request(
+            "POST",
+            "/_matrix/client/v3/register",
+            {
+                "username": username,
+                "password": "pass-123-xyz",
+                "auth": {"type": "m.login.dummy"},
+            },
+            shorthand=False,
+            custom_headers=[("Host", host)],
+        )
+
+    def _login(self, username: str, host: str = PRIMARY) -> FakeChannel:
+        return self.make_request(
+            "POST",
+            "/_matrix/client/v3/login",
+            {
+                "type": "m.login.password",
+                "identifier": {"type": "m.id.user", "user": username},
+                "password": "pass-123-xyz",
+            },
+            shorthand=False,
+            custom_headers=[("Host", host)],
+        )
+
+    def test_register_on_the_requested_host(self) -> None:
+        channel = self._register("bob", SECOND)
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(channel.json_body["user_id"], f"@bob:{SECOND}")
+        self.assertEqual(channel.json_body["home_server"], SECOND)
+
+        channel = self._register("alice", PRIMARY)
+        self.assertEqual(channel.json_body["user_id"], f"@alice:{PRIMARY}")
+        self.assertEqual(channel.json_body["home_server"], PRIMARY)
+
+    def test_register_refuses_unknown_host(self) -> None:
+        channel = self._register("carol", "127.0.0.1:8008")
+        self.assertEqual(channel.code, 400, channel.json_body)
+        self.assertIn("Host header", channel.json_body["error"])
+        channel = self.make_request(
+            "GET",
+            "/_matrix/client/v3/register/available?username=carol",
+            shorthand=False,
+            custom_headers=[("Host", "127.0.0.1")],
+        )
+        self.assertEqual(channel.code, 400, channel.json_body)
+
+    def test_localparts_unique_across_names(self) -> None:
+        self.assertEqual(self._register("bob", SECOND).code, 200)
+        channel = self._register("bob", PRIMARY)
+        self.assertEqual(channel.code, 400, channel.json_body)
+        self.assertEqual(channel.json_body["errcode"], "M_USER_IN_USE")
+        channel = self.make_request(
+            "GET",
+            "/_matrix/client/v3/register/available?username=bob",
+            shorthand=False,
+            custom_headers=[("Host", PRIMARY)],
+        )
+        self.assertEqual(channel.json_body["errcode"], "M_USER_IN_USE")
+
+    def test_admin_creates_user_on_its_own_name(self) -> None:
+        self.register_user("admin", "pass", admin=True)
+        tok = self.login("admin", "pass")
+        channel = self.make_request(
+            "PUT",
+            f"/_synapse/admin/v2/users/@dave:{SECOND}",
+            {"password": "pass-123-xyz"},
+            access_token=tok,
+        )
+        self.assertEqual(channel.code, 201, channel.json_body)
+        self.assertEqual(channel.json_body["name"], f"@dave:{SECOND}")
+        self.assertIsNone(
+            self.get_success(
+                self.hs.get_datastores().main.get_user_by_id(f"@dave:{PRIMARY}")
+            )
+        )
+
+    def test_login_with_bare_username_finds_its_name(self) -> None:
+        self._register("bob", SECOND)
+        # The host does not matter: the localpart identifies the account.
+        for host in (SECOND, PRIMARY):
+            channel = self._login("bob", host)
+            self.assertEqual(channel.code, 200, channel.json_body)
+            self.assertEqual(channel.json_body["user_id"], f"@bob:{SECOND}")
+            self.assertEqual(channel.json_body["home_server"], SECOND)
+        channel = self._login(f"@bob:{SECOND}")
+        self.assertEqual(channel.json_body["user_id"], f"@bob:{SECOND}")
+
+    def test_media_uri_carries_uploader_name(self) -> None:
+        tok = self._register("bob", SECOND).json_body["access_token"]
+        channel = self.make_request(
+            "POST",
+            "/_matrix/media/v3/upload",
+            content=b"hello",
+            content_type=b"text/plain",
+            access_token=tok,
+            shorthand=False,
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        content_uri = channel.json_body["content_uri"]
+        self.assertTrue(content_uri.startswith(f"mxc://{SECOND}/"), content_uri)
+
+        # The same file resolves under every one of our names.
+        media_id = content_uri.rsplit("/", 1)[1]
+        for name in (SECOND, PRIMARY):
+            channel = self.make_request(
+                "GET",
+                f"/_matrix/client/v1/media/download/{name}/{media_id}",
+                access_token=tok,
+                shorthand=False,
+            )
+            self.assertEqual(channel.code, 200, name)
+            self.assertEqual(channel.result["body"], b"hello")
+
+    def _search(self, tok: str, term: str) -> list[str]:
+        channel = self.make_request(
+            "POST",
+            "/_matrix/client/v3/user_directory/search",
+            {"search_term": term},
+            access_token=tok,
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        return [r["user_id"] for r in channel.json_body["results"]]
+
+    def test_user_directory_is_separate_per_name(self) -> None:
+        bob_tok = self._register("bob", SECOND).json_body["access_token"]
+        alice_tok = self._register("alice", PRIMARY).json_body["access_token"]
+        self._register("bert", SECOND)
+        # search_all_users finds local users of one's own name only
+        self.assertEqual(self._search(bob_tok, "bert"), [f"@bert:{SECOND}"])
+        self.assertEqual(self._search(alice_tok, "b"), [])
+
+        # Sharing a private room makes them findable, like remote users
+        room_id = self.helper.create_room_as(
+            f"@alice:{PRIMARY}", tok=alice_tok, is_public=False
+        )
+        self.helper.invite(
+            room_id, f"@alice:{PRIMARY}", f"@bob:{SECOND}", tok=alice_tok
+        )
+        self.helper.join(room_id, f"@bob:{SECOND}", tok=bob_tok)
+        self.assertEqual(self._search(alice_tok, "bob"), [f"@bob:{SECOND}"])
+
+    def test_users_of_both_names_chat_locally(self) -> None:
+        """The phase 1 milestone: a room with users of two names and no other
+        server works, and every event is signed by its sender's name."""
+        bob_tok = self._register("bob", SECOND).json_body["access_token"]
+        alice_tok = self._register("alice", PRIMARY).json_body["access_token"]
+        room_id = self.helper.create_room_as(f"@bob:{SECOND}", tok=bob_tok)
+        self.helper.invite(room_id, f"@bob:{SECOND}", f"@alice:{PRIMARY}", tok=bob_tok)
+        self.helper.join(room_id, f"@alice:{PRIMARY}", tok=alice_tok)
+        self.helper.send(room_id, "hi from second", tok=bob_tok)
+        self.helper.send(room_id, "hi from primary", tok=alice_tok)
+
+        store = self.hs.get_datastores().main
+        events = self.get_success(
+            store.get_events_as_list(
+                self.get_success(store.get_latest_event_ids_in_room(room_id))
+            )
+        )
+        self.assertTrue(events)
+        all_ids = self.get_success(
+            store.db_pool.simple_select_onecol(
+                "events", {"room_id": room_id}, "event_id"
+            )
+        )
+        for event in self.get_success(store.get_events_as_list(all_ids)):
+            sender_name = get_domain_from_id(event.sender)
+            self.assertIn(sender_name, event.signatures, event.type)
+            self.assertEqual(len(event.signatures), 1, event.type)
+
+    @unittest.override_config({"max_event_delay_duration": "24h"})
+    def test_delayed_event_sent_as_its_own_user(self) -> None:
+        """Delayed events are stored by localpart alone; the sender must come back
+        on its own name, not the primary."""
+        bob_tok = self._register("bob", SECOND).json_body["access_token"]
+        room_id = self.helper.create_room_as(f"@bob:{SECOND}", tok=bob_tok)
+        channel = self.make_request(
+            "PUT",
+            self.helper.build_delayed_event_request_path(
+                room_id=room_id, event_type="m.room.message", txn_id="d1"
+            ),
+            self.helper.build_delayed_event_request_body(
+                delay=Duration(milliseconds=900),
+                content={"msgtype": "m.text", "body": "later"},
+            ),
+            bob_tok,
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.reactor.advance(1)
+
+        store = self.hs.get_datastores().main
+        event_ids = self.get_success(
+            store.db_pool.simple_select_onecol(
+                "events", {"room_id": room_id}, "event_id"
+            )
+        )
+        events = self.get_success(store.get_events_as_list(event_ids))
+        delayed = [e for e in events if e.content.get("body") == "later"]
+        self.assertEqual(len(delayed), 1)
+        self.assertEqual(delayed[0].sender, f"@bob:{SECOND}")
+
+    def test_appservice_users_on_its_sender_name(self) -> None:
+        appservice = ApplicationService(
+            "as_token_second",
+            id="second-bridge",
+            namespaces={"users": [{"regex": r"@bridge_.*", "exclusive": True}]},
+            sender=UserID.from_string(f"@bridgebot:{SECOND}"),
+        )
+        self.hs.get_datastores().main.services_cache.append(appservice)
+        channel = self.make_request(
+            "POST",
+            "/_matrix/client/v3/register",
+            {"username": "bridge_kermit", "type": APP_SERVICE_REGISTRATION_TYPE},
+            access_token="as_token_second",
+            # A bridge usually talks to a local URL; the host does not matter.
+            custom_headers=[("Host", "127.0.0.1")],
+            shorthand=False,
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(channel.json_body["user_id"], f"@bridge_kermit:{SECOND}")
+
+
+class MultiDomainSsoTestCase(unittest.HomeserverTestCase):
+    servlets = [login.register_servlets]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        config["public_baseurl"] = "https://test/"
+        config["cas_config"] = {
+            "enabled": True,
+            "server_url": "https://cas.example.com",
+        }
+        return config
+
+    def _flows(self, host: str) -> list[str]:
+        channel = self.make_request(
+            "GET",
+            "/_matrix/client/v3/login",
+            shorthand=False,
+            custom_headers=[("Host", host)],
+        )
+        return [f["type"] for f in channel.json_body["flows"]]
+
+    def test_sso_only_on_primary(self) -> None:
+        self.assertIn("m.login.sso", self._flows(PRIMARY))
+        self.assertIn("m.login.cas", self._flows(PRIMARY))
+        flows = self._flows(SECOND)
+        self.assertNotIn("m.login.sso", flows)
+        self.assertNotIn("m.login.cas", flows)
+        self.assertIn("m.login.password", flows)
+
+        channel = self.make_request(
+            "GET",
+            "/_matrix/client/v3/login/sso/redirect?redirectUrl=https%3A%2F%2Fapp",
+            shorthand=False,
+            custom_headers=[("Host", SECOND)],
+        )
+        self.assertEqual(channel.code, 400, channel.json_body)
+        self.assertIn("not available", channel.json_body["error"])

@@ -29,6 +29,7 @@ from synapse.appservice import (
     TransactionOneTimeKeysCount,
     TransactionUnusedFallbackKeys,
 )
+from synapse.config._base import ConfigError
 from synapse.config.appservice import load_appservices
 from synapse.events import EventBase
 from synapse.storage._base import db_to_json
@@ -82,6 +83,12 @@ class ApplicationServiceWorkerStore(RoomMemberWorkerStore):
         self.services_cache = load_appservices(
             hs.hostname, hs.config.appservice.app_service_config_files
         )
+        for service in self.services_cache:
+            if not hs.is_mine_server_name(service.sender.domain):
+                raise ConfigError(
+                    f"Application service {service.id}: synack_server_name "
+                    f"{service.sender.domain} is not one of this homeserver's names"
+                )
         self.exclusive_user_regex = _make_exclusive_regex(self.services_cache)
         # When OAuth is enabled, force all appservices to enable MSC4190 too.
         if hs.config.mas.enabled:

@@ -133,7 +133,14 @@ def _load_appservice(
     localpart = as_info["sender_localpart"]
     if urlparse.quote(localpart) != localpart:
         raise ValueError("sender_localpart needs characters which are not URL encoded.")
-    user_id = UserID(localpart, hostname)
+    # SynACK: a registration may put its sender and users on another of our
+    # server names than the primary (MULTI_DOMAIN.md).
+    server_name = as_info.get("synack_server_name", hostname)
+    if not isinstance(server_name, str):
+        raise KeyError(
+            "Optional string field: 'synack_server_name' (%s)" % (config_filename,)
+        )
+    user_id = UserID(localpart, server_name)
 
     # Rate limiting for users of this AS is on by default (excludes sender)
     rate_limited = as_info.get("rate_limited")

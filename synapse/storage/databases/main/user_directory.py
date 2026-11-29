@@ -1010,8 +1010,28 @@ class UserDirectoryStore(UserDirectoryBackgroundUpdateStore):
 
         join_args: tuple[str, ...] = (user_id,)
 
+        # SynACK: the directory is separate per server name (MULTI_DOMAIN.md).
+        # Users of our other names are treated like remote users: found through
+        # public or shared rooms, never as "all local users", and ranked as
+        # remote.
+        searcher_server_name = get_domain_from_id(user_id)
+        multi_domain = len(self.hs.hostnames) > 1
+
         if self.hs.config.userdirectory.user_directory_search_all_users:
             where_clause = "user_id != ?"
+            if multi_domain:
+                where_clause += """
+                    AND (
+                        u.name IS NULL
+                        OR t.user_id LIKE ?
+                        OR EXISTS (select 1 from users_in_public_rooms WHERE user_id = t.user_id)
+                        OR EXISTS (
+                            SELECT 1 FROM users_who_share_private_rooms
+                            WHERE user_id = ? AND other_user_id = t.user_id
+                        )
+                    )
+                """
+                join_args += ("%:" + searcher_server_name, user_id)
         else:
             where_clause = """
                 (
@@ -1031,6 +1051,10 @@ class UserDirectoryStore(UserDirectoryBackgroundUpdateStore):
         # to exclude remote users)
         if self.hs.config.userdirectory.user_directory_exclude_remote_users:
             join_type = "JOIN"
+            if multi_domain:
+                # Users of our other names count as remote here too.
+                where_clause += " AND t.user_id LIKE ?"
+                join_args += ("%:" + searcher_server_name,)
         else:
             join_type = "LEFT JOIN"
 
@@ -1050,7 +1074,7 @@ class UserDirectoryStore(UserDirectoryBackgroundUpdateStore):
                 statement = "* (CASE WHEN user_id LIKE ? THEN 2.0 ELSE 1.0 END)"
                 additional_ordering_statements.append(statement)
 
-                ordering_arguments += ("%:" + self._server_name,)
+                ordering_arguments += ("%:" + searcher_server_name,)
 
             # We order by rank and then if they have profile info
             # The ranking algorithm is hand tweaked for "best" results. Broadly
@@ -1116,7 +1140,7 @@ class UserDirectoryStore(UserDirectoryBackgroundUpdateStore):
                 statement = "user_id LIKE ? DESC,"
                 additional_ordering_statements.append(statement)
 
-                ordering_arguments += ("%:" + self._server_name,)
+                ordering_arguments += ("%:" + searcher_server_name,)
 
             sql = """
                 SELECT d.user_id AS user_id, display_name, avatar_url

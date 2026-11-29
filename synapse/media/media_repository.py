@@ -262,7 +262,8 @@ class MediaRepository:
             time_now_ms=now,
             user_id=auth_user,
         )
-        return f"mxc://{self.server_name}/{media_id}", now + self.unused_expiration_time
+        # SynACK: the URI carries the uploader's own server name.
+        return f"mxc://{auth_user.domain}/{media_id}", now + self.unused_expiration_time
 
     @trace
     async def reached_pending_media_limit(self, auth_user: UserID) -> tuple[bool, int]:
@@ -447,7 +448,9 @@ class MediaRepository:
         except Exception as e:
             logger.info("Failed to generate thumbnails: %s", e)
 
-        return MXCUri(self.server_name, media_id)
+        # SynACK: the URI carries the uploader's own server name. The media is
+        # stored once and resolves under any of our names (MULTI_DOMAIN.md).
+        return MXCUri(auth_user.domain, media_id)
 
     async def get_optional_requester_user_id(
         self, request: SynapseRequest
