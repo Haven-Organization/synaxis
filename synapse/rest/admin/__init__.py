@@ -71,6 +71,7 @@ from synapse.rest.admin.federation import (
     ListDestinationsRestServlet,
 )
 from synapse.rest.admin.media import ListMediaInRoom, register_servlets_for_media_repo
+from synapse.rest.admin.multi_domain import MultiDomainStatusRestServlet
 from synapse.rest.admin.registration_tokens import (
     ListRegistrationTokensRestServlet,
     NewRegistrationTokenRestServlet,
@@ -330,6 +331,7 @@ def register_servlets(hs: "HomeServer", http_server: HttpServer) -> None:
     RateLimitRestServlet(hs).register(http_server)
     UploadSizeOverrideRestServlet(hs).register(http_server)
     DownloadSizeOverrideRestServlet(hs).register(http_server)
+    MultiDomainStatusRestServlet(hs).register(http_server)
     UsernameAvailableRestServlet(hs).register(http_server)
     if not auth_delegated:
         ListRegistrationTokensRestServlet(hs).register(http_server)

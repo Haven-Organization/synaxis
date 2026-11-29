@@ -23,6 +23,7 @@ from synapse.crypto.keyring import VerifyJsonRequest
 from synapse.rest import admin
 from synapse.rest.client import login
 from synapse.rest.key.v2 import KeyResource
+from synapse.rest.key.v2.local_key_resource import LocalKey
 from synapse.rest.well_known import well_known_resource
 from synapse.server import HomeServer
 from synapse.types import JsonDict
@@ -277,3 +278,104 @@ class MultiDomainWellKnownTestCase(unittest.HomeserverTestCase):
             channel = self._get("/.well-known/matrix/server", host)
             self.assertEqual(channel.code, 200)
             self.assertEqual(channel.json_body, {"m.server": server}, host)
+
+
+class MultiDomainSelfCheckTestCase(unittest.HomeserverTestCase):
+    """The protections against a reverse proxy that does not pass Host through."""
+
+    servlets = [admin.register_servlets, login.register_servlets]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def create_resource_dict(self) -> dict[str, Resource]:
+        resources = super().create_resource_dict()
+        resources["/_matrix/key/v2"] = KeyResource(self.hs)
+        return resources
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.handler = hs.get_multi_domain_handler()
+        self.local_key = LocalKey(hs)
+
+    def _fake_route(self, host_passed_through: bool) -> None:
+        """Make the public route of every name lead back to us, with or without
+        the Host header surviving the trip."""
+
+        async def get_json(destination: str, path: str, **kwargs: object) -> JsonDict:
+            self.assertEqual(path, "/_matrix/key/v2/server")
+            answered_as = destination if host_passed_through else self.hs.hostname
+            return self.local_key.response_bodies[answered_as]
+
+        self.hs.get_federation_http_client().get_json = get_json  # type: ignore[method-assign,assignment]
+
+    def test_check_passes_when_every_name_answers_as_itself(self) -> None:
+        self._fake_route(host_passed_through=True)
+        self.get_success(self.handler.check_all())
+        for name in (PRIMARY, SECOND):
+            self.assertTrue(self.handler.status[name].ok, name)
+
+    def test_check_fails_loudly_when_host_is_not_passed(self) -> None:
+        self._fake_route(host_passed_through=False)
+        with self.assertLogs("synapse.handlers.multi_domain", level="ERROR") as logs:
+            self.get_success(self.handler.check_all())
+        self.assertTrue(self.handler.status[PRIMARY].ok)
+        status = self.handler.status[SECOND]
+        self.assertFalse(status.ok)
+        self.assertEqual(status.error, "it answered as 'test'")
+        self.assertIn("passes the Host header through", logs.output[0])
+
+    def test_check_reports_unreachable_name(self) -> None:
+        async def get_json(destination: str, path: str, **kwargs: object) -> JsonDict:
+            raise OSError("connection refused")
+
+        self.hs.get_federation_http_client().get_json = get_json  # type: ignore[method-assign,assignment]
+        with self.assertLogs("synapse.handlers.multi_domain", level="ERROR"):
+            self.get_success(self.handler.check(SECOND))
+        self.assertIn("connection refused", self.handler.status[SECOND].error or "")
+
+    def test_unknown_host_is_warned_about(self) -> None:
+        with self.assertLogs("synapse.handlers.multi_domain", level="WARNING") as logs:
+            for _ in range(3):
+                channel = self.make_request(
+                    "GET",
+                    "/_matrix/key/v2/server",
+                    shorthand=False,
+                    custom_headers=[("Host", "127.0.0.1:8008")],
+                )
+                self.assertEqual(channel.json_body["server_name"], PRIMARY)
+        # Counted every time, warned about once
+        self.assertEqual(self.handler.unknown_hosts["127.0.0.1"][0], 3)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("not passing the Host header through", logs.output[0])
+
+    def test_admin_api(self) -> None:
+        self._fake_route(host_passed_through=False)
+        self.register_user("admin", "pass", admin=True)
+        tok = self.login("admin", "pass")
+        channel = self.make_request(
+            "GET", "/_synapse/admin/v1/multi_domain", access_token=tok
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertIsNone(channel.json_body["server_names"][SECOND]["ok"])
+
+        channel = self.make_request(
+            "GET", "/_synapse/admin/v1/multi_domain?check=true", access_token=tok
+        )
+        body = channel.json_body
+        self.assertEqual(body["primary"], PRIMARY)
+        self.assertTrue(body["server_names"][PRIMARY]["ok"])
+        self.assertFalse(body["server_names"][SECOND]["ok"])
+
+
+class SingleDomainIsQuietTestCase(unittest.HomeserverTestCase):
+    def test_no_warnings_without_additional_names(self) -> None:
+        handler = self.hs.get_multi_domain_handler()
+        self.assertFalse(handler.enabled)
+        handler.note_unknown_host("anything.example")
+        self.assertEqual(handler.unknown_hosts, {})

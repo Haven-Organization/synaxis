@@ -64,6 +64,26 @@ the homeserver for several Matrix server names at once, for example
   primary, as in stock Synapse. The reverse proxy must pass the `Host`
   header through.
 
+- **A misconfigured proxy must not fail silently.** If the `Host` header is
+  not passed through, every name looks like the primary, and nothing on our
+  side would notice: other servers would just get the primary's keys for the
+  additional names and reject them. So, when additional names are configured:
+  - **Self-check.** Shortly after startup and every 6 hours, the server
+    fetches `/_matrix/key/v2/server` of every name through the public route
+    (DNS, `.well-known` delegation, reverse proxy), the way other servers do,
+    and expects that name's own keys back. A name that answers as another one,
+    serves other keys, or cannot be reached is logged as an error that names
+    the likely causes.
+  - **Unknown hosts.** A request whose host addresses none of our names is
+    still handled as the primary (stock behaviour), but logged as a warning,
+    at most once per host every 10 minutes, with a request count.
+  - **Admin API.** `GET /_synapse/admin/v1/multi_domain` shows the last check
+    per name and the unknown hosts seen; `?check=true` runs the check now.
+  - **From phase 1, fail closed.** Operations that pick a name from the host
+    alone (registration, login with a bare username, username availability)
+    refuse requests to unknown hosts instead of assuming the primary, so a
+    broken proxy cannot create accounts on the wrong name.
+
 - The primary is a storage and compatibility detail, not a default identity.
   It is used only for:
   - the stock `server_name` meaning: startup checks, the replication
@@ -331,4 +351,7 @@ line references at `a35b7236a8`) is kept outside the repository in
 - An ACL event may not deny its own sender's server name (stock: the primary).
 - Pulled forward from phase 2 because it was a two-line change:
   `EventBuilderFactory` signs a local event with its sender's name and key.
+- `synapse/handlers/multi_domain.py` (new): the startup and periodic self-check,
+  the unknown-host warning, and the log line listing every name and its hosts.
+  `synapse/rest/admin/multi_domain.py` (new): the status admin API.
 - Tests: `tests/test_multi_domain.py`.

@@ -202,6 +202,7 @@ if TYPE_CHECKING:
     from twisted.web.iweb import IRequest
 
     from synapse.handlers.jwt import JwtHandler
+    from synapse.handlers.multi_domain import MultiDomainHandler
     from synapse.handlers.oidc import OidcHandler
     from synapse.handlers.saml import SamlHandler
     from synapse.storage._base import SQLBaseStore
@@ -318,6 +319,7 @@ class HomeServer(metaclass=abc.ABCMeta):
         "profile",
         "room_forgetter",
         "stats",
+        "multi_domain",  # SynACK: logs the names served and starts the self-check
     ]
 
     @property
@@ -716,7 +718,11 @@ class HomeServer(metaclass=abc.ABCMeta):
         domain, or a federation request's signed destination, take precedence.
         """
         host = request.getRequestHostname().decode("ascii", "replace").lower()
-        return self.config.multi_domain.server_name_by_host.get(host, self.hostname)
+        server_name = self.config.multi_domain.server_name_by_host.get(host)
+        if server_name is None:
+            self.get_multi_domain_handler().note_unknown_host(host)
+            return self.hostname
+        return server_name
 
     def get_signing_key(self, server_name: str) -> "SigningKey":
         """SynACK: the key to sign events and requests as `server_name`.
@@ -1145,6 +1151,12 @@ class HomeServer(metaclass=abc.ABCMeta):
     @cache_in_self
     def get_account_validity_handler(self) -> AccountValidityHandler:
         return AccountValidityHandler(self)
+
+    @cache_in_self
+    def get_multi_domain_handler(self) -> "MultiDomainHandler":
+        from synapse.handlers.multi_domain import MultiDomainHandler
+
+        return MultiDomainHandler(self)
 
     @cache_in_self
     def get_cas_handler(self) -> CasHandler:
