@@ -392,8 +392,8 @@ line references at `a35b7236a8`) is kept outside the repository in
   `PUT /_synapse/admin/v2/users/<user_id>` creates the user on the name in
   the user ID; shared-secret registration uses the request's host, with
   unknown hosts (a localhost URL) meaning the primary as in stock.
-- A localpart is unique across all of our names: availability and
-  registration check every name, application service registrations too.
+- (Originally a localpart was unique across all of our names; that was
+  dropped later, see decision 2.)
 - Login with a bare username finds the name that has the account (it is
   unique), so the host does not matter; `home_server` and `well_known` in
   register and login responses describe the user's own name.
