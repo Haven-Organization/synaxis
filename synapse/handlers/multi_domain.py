@@ -29,17 +29,21 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar, cast
 import attr
 from signedjson.key import encode_verify_key_base64, get_verify_key
 
+from synapse.api.errors import Codes, SynapseError
 from synapse.http.matrixfederationclient import (
     current_federation_origin,
     federation_origin,
 )
 from synapse.metrics.background_process_metrics import wrap_as_background_process
+from synapse.storage.database import LoggingTransaction, make_in_list_sql_clause
 from synapse.types import JsonDict, get_domain_from_id
 from synapse.util.duration import Duration
+from synapse.util.iterutils import batch_iter
 from synapse.util.stringutils import parse_server_name
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
+    from synapse.types import Requester
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +162,48 @@ def as_local_name_sharing_room_with(
     return decorator
 
 
+# SynACK: per-account tables whose rows `retire_server_name(delete_accounts=True)`
+# deletes for the retired users, as (table, column holding the full user ID).
+# Events, media, receipts and similar history stay, as for any departed user.
+RETIRE_ACCOUNT_TABLES: tuple[tuple[str, str], ...] = (
+    ("access_tokens", "user_id"),
+    ("refresh_tokens", "user_id"),
+    ("devices", "user_id"),
+    ("e2e_device_keys_json", "user_id"),
+    ("e2e_one_time_keys_json", "user_id"),
+    ("e2e_fallback_keys_json", "user_id"),
+    ("e2e_cross_signing_keys", "user_id"),
+    ("e2e_room_keys", "user_id"),
+    ("e2e_room_keys_versions", "user_id"),
+    ("user_threepids", "user_id"),
+    ("user_external_ids", "user_id"),
+    ("user_ips", "user_id"),
+    ("user_daily_visits", "user_id"),
+    ("monthly_active_users", "user_id"),
+    ("open_id_tokens", "user_id"),
+    ("account_data", "user_id"),
+    ("room_account_data", "user_id"),
+    ("ignored_users", "ignorer_user_id"),
+    ("push_rules", "user_name"),
+    ("push_rules_enable", "user_name"),
+    ("pushers", "user_name"),
+    ("user_directory", "user_id"),
+    ("user_directory_search", "user_id"),
+    ("users_in_public_rooms", "user_id"),
+    ("users_who_share_private_rooms", "user_id"),
+    ("users_who_share_private_rooms", "other_user_id"),
+    ("local_current_membership", "user_id"),
+    ("user_stats_current", "user_id"),
+    ("ratelimit_override", "user_id"),
+    ("upload_size_override", "user_id"),
+    ("download_size_override", "user_id"),
+    ("users_pending_deactivation", "user_id"),
+    ("profiles", "full_user_id"),
+    ("user_filters", "full_user_id"),
+    ("users", "name"),
+)
+
+
 @attr.s(slots=True, auto_attribs=True)
 class NameStatus:
     ok: bool | None = None  # None: not checked yet
@@ -245,6 +291,125 @@ class MultiDomainHandler:
                         fallback = name
                         break
         return fallback
+
+    async def retire_server_name(
+        self,
+        server_name: str,
+        requester: "Requester",
+        dry_run: bool = True,
+        erase: bool = False,
+        delete_accounts: bool = False,
+    ) -> JsonDict:
+        """Take an additional server name out of use, e.g. before going back to
+        stock Synapse with the primary only (MULTI_DOMAIN.md, "Migration").
+
+        - `dry_run`: report what would happen, change nothing.
+        - otherwise: deactivate every user of the name (which logs them out and,
+          in the background, removes them from their rooms), with `erase` as in
+          the admin deactivation API.
+        - `delete_accounts`: also delete the users' per-account rows
+          (RETIRE_ACCOUNT_TABLES), so that nothing but history refers to them.
+          Only once none of them is in a room any more, so this is a second
+          call after the deactivations have finished.
+
+        The name itself stays configured until it is removed from the config.
+        """
+        if server_name == self.hs.hostname:
+            raise SynapseError(400, "The primary server name cannot be retired")
+        if server_name not in self._config.additional_server_names:
+            raise SynapseError(
+                400, f"{server_name} is not an additional server name of this server"
+            )
+
+        store = self.hs.get_datastores().main
+        suffix = ":" + server_name
+
+        def _survey_txn(txn: LoggingTransaction) -> tuple[list[str], list, list]:
+            txn.execute("SELECT name FROM users WHERE name LIKE ?", ("%" + suffix,))
+            users = sorted(r[0] for r in txn if r[0].endswith(suffix))
+            if not users:
+                return users, [], []
+            clause, args = make_in_list_sql_clause(
+                store.database_engine, "user_id", users
+            )
+            txn.execute(
+                "SELECT user_id, room_id FROM local_current_membership"
+                f" WHERE membership = 'join' AND {clause}",
+                args,
+            )
+            joined = sorted(txn.fetchall())
+            txn.execute(
+                f"SELECT user_id FROM users_pending_deactivation WHERE {clause}", args
+            )
+            pending = sorted(r[0] for r in txn)
+            return users, joined, pending
+
+        users, joined, pending = await store.db_pool.runInteraction(
+            "synack_retire_survey", _survey_txn
+        )
+        result: JsonDict = {
+            "server_name": server_name,
+            "dry_run": dry_run,
+            "users": users,
+            "rooms_still_joined": [{"user_id": u, "room_id": r} for u, r in joined],
+            "users_still_leaving_rooms": pending,
+        }
+        if dry_run:
+            return result
+
+        deactivated = []
+        deactivate_handler = self.hs.get_deactivate_account_handler()
+        for user_id in users:
+            if await store.get_user_deactivated_status(user_id):
+                continue
+            await deactivate_handler.deactivate_account(
+                user_id, erase, requester, by_admin=True
+            )
+            deactivated.append(user_id)
+        result["deactivated"] = deactivated
+
+        if delete_accounts:
+            if joined or pending or deactivated:
+                raise SynapseError(
+                    409,
+                    "Some users of this name are still in rooms or still being "
+                    "removed from them. Run this again with delete_accounts once "
+                    "rooms_still_joined and users_still_leaving_rooms are empty.",
+                    Codes.UNKNOWN,
+                )
+
+            def _delete_txn(txn: LoggingTransaction) -> dict[str, int]:
+                counts: dict[str, int] = {}
+                for table, column in RETIRE_ACCOUNT_TABLES:
+                    for batch in batch_iter(users, 500):
+                        clause, args = make_in_list_sql_clause(
+                            store.database_engine, column, batch
+                        )
+                        txn.execute(f"DELETE FROM {table} WHERE {clause}", args)
+                        counts[f"{table}.{column}"] = (
+                            counts.get(f"{table}.{column}", 0) + txn.rowcount
+                        )
+                # Stored by localpart, which is unique across our server names
+                localparts = [u[1:].split(":", 1)[0] for u in users]
+                for batch in batch_iter(localparts, 500):
+                    clause, args = make_in_list_sql_clause(
+                        store.database_engine, "user_localpart", batch
+                    )
+                    txn.execute(f"DELETE FROM delayed_events WHERE {clause}", args)
+                    counts["delayed_events.user_localpart"] = (
+                        counts.get("delayed_events.user_localpart", 0) + txn.rowcount
+                    )
+                return counts
+
+            result["deleted_rows"] = await store.db_pool.runInteraction(
+                "synack_retire_delete_accounts", _delete_txn
+            )
+            logger.warning(
+                "Retired server name %s: deleted the accounts of %d users",
+                server_name,
+                len(users),
+            )
+        return result
 
     def _start_checks(self) -> None:
         self._clock.looping_call_now(self.check_all, CHECK_INTERVAL)

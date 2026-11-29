@@ -276,11 +276,22 @@ code changes:
 
 - **In:** a stock Synapse database becomes the primary name. Add
   `additional_server_names` and restart.
-- **Out, keeping only the primary:** deactivate and purge the users of
-  additional names (or have them leave their rooms), remove the option, and
-  install stock Synapse. Stock Synapse would treat leftover rows of additional
-  names as remote data, so the purge comes first. A purge tool is part of
-  phase 4.
+- **Out, keeping only the primary:** retire every additional name with
+  `POST /_synapse/admin/v1/multi_domain/retire` (below), remove
+  `additional_server_names`, and install stock Synapse.
+
+  1. `{"server_name": "<name>"}` is a dry run: the name's users, the rooms
+     they are still in, and those still being removed from rooms.
+  2. `{"server_name": "<name>", "dry_run": false}` deactivates them all
+     (`"erase": true` to GDPR-erase too), which logs them out and removes
+     them from their rooms in the background. Other servers see them leave.
+  3. Once a dry run shows no rooms and no one still leaving,
+     `{"server_name": "<name>", "dry_run": false, "delete_accounts": true}`
+     deletes their account rows (user, profile, devices, tokens, keys,
+     account data, push rules, directory entries and the like). History
+     stays: their events, receipts and uploaded media remain, as for any
+     departed user. Without this step stock Synapse could refuse to start,
+     since it checks that the first user in the database is its own.
 - **Out, splitting a name to its own stock server:** export its users to a new
   server. Rooms it shares with the other names are then stored twice. That is
   unavoidable, and is what this design exists to prevent.

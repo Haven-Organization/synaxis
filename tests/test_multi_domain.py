@@ -1574,3 +1574,94 @@ class MultiDomainPortInNameAclTestCase(unittest.HomeserverTestCase):
             access_token=bob_tok,
         )
         self.assertEqual(channel.code, 403, channel.json_body)
+
+
+class MultiDomainRetireTestCase(unittest.HomeserverTestCase):
+    """Phase 4: taking an additional server name out of use."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key": "ed25519 a_2nd BgNTXUAhiq7q+qaTrWBIA1zHPj16/ED58/KCzdph4U4",
+            }
+        ]
+        config["additional_server_names_self_check"] = False
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.store = hs.get_datastores().main
+        self.admin = self.register_user("admin", "pass", admin=True)
+        self.admin_tok = self.login("admin", "pass")
+        self.bob = self.get_success(
+            hs.get_registration_handler().register_user(
+                localpart="bob",
+                password_hash=self.get_success(hs.get_auth_handler().hash("pass")),
+                server_name=SECOND,
+            )
+        )
+        self.bob_tok = self.login(self.bob, "pass")
+        self.room_id = self.helper.create_room_as(self.admin, tok=self.admin_tok)
+        self.helper.invite(self.room_id, self.admin, self.bob, tok=self.admin_tok)
+        self.helper.join(self.room_id, self.bob, tok=self.bob_tok)
+
+    def _retire(self, **body: object) -> FakeChannel:
+        return self.make_request(
+            "POST",
+            "/_synapse/admin/v1/multi_domain/retire",
+            {"server_name": SECOND, **body},
+            access_token=self.admin_tok,
+        )
+
+    def test_refuses_primary_and_unknown_names(self) -> None:
+        for name in (PRIMARY, "elsewhere.example"):
+            channel = self._retire(server_name=name)
+            self.assertEqual(channel.code, 400, channel.json_body)
+
+    def test_retire_flow(self) -> None:
+        # Dry run: reports and changes nothing
+        channel = self._retire()
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(channel.json_body["users"], [self.bob])
+        self.assertEqual(
+            channel.json_body["rooms_still_joined"],
+            [{"user_id": self.bob, "room_id": self.room_id}],
+        )
+        self.assertFalse(
+            self.get_success(self.store.get_user_deactivated_status(self.bob))
+        )
+
+        # Deleting accounts right away is refused: bob is still in a room
+        channel = self._retire(dry_run=False, delete_accounts=True)
+        self.assertEqual(channel.code, 409, channel.json_body)
+        self.assertTrue(
+            self.get_success(self.store.get_user_deactivated_status(self.bob))
+        )
+
+        # Let the background parting finish
+        self.reactor.advance(10)
+        channel = self._retire()
+        self.assertEqual(channel.json_body["rooms_still_joined"], [])
+        self.assertEqual(channel.json_body["users_still_leaving_rooms"], [])
+
+        channel = self._retire(dry_run=False, delete_accounts=True)
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(channel.json_body["deleted_rows"]["users.name"], 1)
+        self.assertIsNone(self.get_success(self.store.get_user_by_id(self.bob)))
+        # The primary's users are untouched, and bob's history stays
+        self.assertIsNotNone(self.get_success(self.store.get_user_by_id(self.admin)))
+        members = self.get_success(
+            self.hs.get_storage_controllers().state.get_current_state_event(
+                self.room_id, "m.room.member", self.bob
+            )
+        )
+        assert members is not None
+        self.assertEqual(members.membership, "leave")
+        self.assertEqual(self._retire().json_body["users"], [])
