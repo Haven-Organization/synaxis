@@ -1,6 +1,7 @@
 # Multi-domain SynACK (design, branch `multi-domain`)
 
-Status: phases 0 and 1 implemented (see "Phases"); the rest is design. Based on SynACK `a35b7236a8` (Synapse
+Status: phases 0 and 1, and the inbound half of phase 3, implemented (see
+"Phases"); the rest is design. Based on SynACK `a35b7236a8` (Synapse
 v1.166.0). Not deployed anywhere; the first live test will use new test
 subdomains, never a production server.
 
@@ -291,7 +292,7 @@ code changes:
 | 0 (done) | Config and keys: `additional_server_names`, the name-to-key map, set-based `is_mine*`, the keyring fix, per-Host key endpoint and well-knowns, inbound verification with the addressed name, self-exclusion everywhere, the "any of our names in the room" helper | With one name, the full test suite passes unchanged. With two names, each serves its own keys |
 | 1 (done) | Accounts on additional names: registration, login, media URIs, user directory, localpart uniqueness | Users of both names chat in rooms that have no other server |
 | 2 | Outbound identity: per-sender event signing, `origin` through the federation client, per-origin transactions and EDUs, membership handshakes and countersignatures | An additional-name user joins and talks in a room on a separate stock Synapse |
-| 3 | Shared rooms: local join of a second name, inbound dedup and concurrency keys, ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
+| 3 | Shared rooms: local join of a second name, inbound dedup and concurrency keys (done), ACL enforcement, visibility | Both names in one federated room, every event stored once, no 429s or drops |
 | 4 | Hardening: LIKE patterns, purge, media retention, run the main test suites with users on an additional name, the purge tool for migrating out | Ready for the live test |
 
 Testing:
@@ -385,3 +386,39 @@ line references at `a35b7236a8`) is kept outside the repository in
   SSO redirect is refused there.
 - Not yet: the module API's `get_qualified_user_id` and password-provider
   modules still qualify bare usernames with the primary.
+
+### Phase 3, inbound: copies of the same event
+
+While several of our names are in a room, every remote sends each event and
+EDU of the room to each of those names: through separate queues, in
+different transactions with different IDs, usually within milliseconds of
+each other, sometimes much later (one queue backed off), and sometimes at the
+same instant. This is the normal case, so it must cost almost nothing and
+produce no errors.
+
+- **No 429s.** Synapse handles one transaction per origin at a time and
+  answers a concurrent one with 429, which makes the remote back off. The
+  guard is keyed by (origin, destination), so the copies sent to each of our
+  names are accepted in parallel. A second concurrent transaction to the same
+  name is still refused, as in stock.
+- **No transaction mistaken for a retry.** Already-answered transactions are
+  recognised by (origin, destination, txn ID). The response cache uses that
+  key; `received_transactions` (unique on txn ID and origin) records
+  transactions to an additional name as `<name>|<txn id>`, those to the
+  primary unchanged, so the table keeps its stock schema and contents.
+- **Each event handled once.** An event received in a `/send` transaction is
+  handled (signature check, staging, processing) only for the first copy.
+  Later copies, including one that arrives while the first is still being
+  handled, are acknowledged without work and logged at debug level. The
+  record of handled event IDs lasts 30 minutes (50,000 entries). Events
+  learned some other way (backfill, fetched as auth events) are not in it, so
+  a later `/send` of one is processed as in stock Synapse.
+- **Each EDU handled once.** Identical EDUs (same origin, type and content)
+  within 20 seconds are handled once. The window is short on purpose:
+  identical EDUs are also sent legitimately (typing keep-alives every 40
+  seconds), and every EDU type tolerates a late copy being handled again.
+  Copies sent to two names can also differ (each lists only the rooms that
+  name is in); those are simply both handled. To-device messages are never
+  deduplicated: a remote addresses each to the recipient's own name.
+- With only one server name configured, none of the deduplication runs.
+- Tests: `MultiDomainInboundCopiesTestCase` in `tests/test_multi_domain.py`.

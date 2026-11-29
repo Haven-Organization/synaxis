@@ -21,6 +21,7 @@
 #
 #
 import copy
+import hashlib
 import logging
 import random
 from typing import (
@@ -33,6 +34,7 @@ from typing import (
     Sequence,
 )
 
+from canonicaljson import encode_canonical_json
 from prometheus_client import Counter, Gauge, Histogram
 
 from twisted.python import failure
@@ -93,6 +95,7 @@ from synapse.storage.roommember import MemberSummary
 from synapse.types import JsonDict, StateMap, UserID, get_domain_from_id
 from synapse.util import unwrapFirstError
 from synapse.util.async_helpers import Linearizer, concurrently_execute, gather_results
+from synapse.util.caches.expiringcache import ExpiringCache
 from synapse.util.caches.response_cache import ResponseCache
 from synapse.util.duration import Duration
 from synapse.util.stringutils import parse_server_name
@@ -164,18 +167,53 @@ class FederationServer(FederationBase):
         self._server_linearizer = Linearizer(name="fed_server", clock=hs.get_clock())
 
         # origins that we are currently processing a transaction from.
-        # a dict from origin to txn id.
-        self._active_transactions: dict[str, str] = {}
+        # a dict from (origin, destination) to txn id.
+        #
+        # SynACK: keyed by destination too. A remote sends separately to each of
+        # our server names that is in a room, usually at the same moment, and
+        # those transactions must not be refused as concurrent (MULTI_DOMAIN.md).
+        self._active_transactions: dict[tuple[str, str], str] = {}
 
         # We cache results for transaction with the same ID
-        self._transaction_resp_cache: ResponseCache[tuple[str, str]] = ResponseCache(
-            clock=hs.get_clock(),
-            name="fed_txn_handler",
-            server_name=self.server_name,
-            timeout=Duration(seconds=30),
+        # (keyed by origin, destination and txn id; see above)
+        self._transaction_resp_cache: ResponseCache[tuple[str, str, str]] = (
+            ResponseCache(
+                clock=hs.get_clock(),
+                name="fed_txn_handler",
+                server_name=self.server_name,
+                timeout=Duration(seconds=30),
+            )
         )
 
-        self.transaction_actions = TransactionActions(self.store)
+        self.transaction_actions = TransactionActions(self.store, hs.hostname)
+
+        # SynACK: the copies of an event or EDU that a remote sends to each of our
+        # server names in a room are handled once (see `_is_duplicate_pdu` and
+        # `_is_duplicate_edu`). Only with additional names configured, so a
+        # single-name server behaves exactly like stock Synapse.
+        self._dedupe_copies = len(hs.hostnames) > 1
+        # Event IDs being handled right now, or handled recently.
+        self._pdus_in_flight: set[str] = set()
+        self._recent_pdus: ExpiringCache[str, bool] = ExpiringCache(
+            cache_name="synack_recent_received_pdus",
+            server_name=self.server_name,
+            hs=hs,
+            clock=hs.get_clock(),
+            max_len=50000,
+            expiry_ms=30 * 60 * 1000,
+        )
+        # Fingerprints of recently handled EDUs. The window is short: identical
+        # EDUs are legitimately repeated (typing keep-alives every 40s), and a
+        # copy held up for longer by the sender's backoff is handled again, as
+        # every EDU type tolerates.
+        self._recent_edus: ExpiringCache[tuple[str, str, str], bool] = ExpiringCache(
+            cache_name="synack_recent_received_edus",
+            server_name=self.server_name,
+            hs=hs,
+            clock=hs.get_clock(),
+            max_len=50000,
+            expiry_ms=20 * 1000,
+        )
 
         self.registry = hs.get_federation_registry()
 
@@ -361,7 +399,7 @@ class FederationServer(FederationBase):
         # this check here, rather than in _on_incoming_transaction_inner so that we
         # don't cache the rejection in _transaction_resp_cache (so that if the txn
         # arrives again later, we can process it).
-        current_transaction = self._active_transactions.get(origin)
+        current_transaction = self._active_transactions.get((origin, destination))
         if current_transaction and current_transaction != transaction_id:
             logger.warning(
                 "Received another txn %s from %s while still processing %s",
@@ -380,7 +418,7 @@ class FederationServer(FederationBase):
         # We wrap in a ResponseCache so that we de-duplicate retried
         # transactions.
         return await self._transaction_resp_cache.wrap(
-            (origin, transaction_id),
+            (origin, destination, transaction_id),
             self._on_incoming_transaction_inner,
             origin,
             transaction,
@@ -392,8 +430,9 @@ class FederationServer(FederationBase):
     ) -> tuple[int, dict[str, Any]]:
         # CRITICAL SECTION: the first thing we must do (before awaiting) is
         # add an entry to _active_transactions.
-        assert origin not in self._active_transactions
-        self._active_transactions[origin] = transaction.transaction_id
+        key = (origin, transaction.destination)
+        assert key not in self._active_transactions
+        self._active_transactions[key] = transaction.transaction_id
 
         try:
             result = await self._handle_incoming_transaction(
@@ -401,7 +440,7 @@ class FederationServer(FederationBase):
             )
             return result
         finally:
-            del self._active_transactions[origin]
+            del self._active_transactions[key]
 
     async def _handle_incoming_transaction(
         self, origin: str, transaction: Transaction, request_time: int
@@ -554,8 +593,20 @@ class FederationServer(FederationBase):
             """
             event_id = pdu.event_id
             with nested_logging_context(event_id):
+                if self._dedupe_copies and self._is_duplicate_pdu(event_id):
+                    logger.debug(
+                        "Ignoring copy of PDU %s from %s sent to %s: already handled",
+                        event_id,
+                        origin,
+                        transaction.destination,
+                    )
+                    return {}
                 try:
+                    if self._dedupe_copies:
+                        self._pdus_in_flight.add(event_id)
                     await self._handle_received_pdu(origin, pdu)
+                    if self._dedupe_copies:
+                        self._recent_pdus[event_id] = True
                     return {}
                 except FederationError as e:
                     logger.warning("Error handling PDU %s: %s", event_id, e)
@@ -568,6 +619,8 @@ class FederationServer(FederationBase):
                         exc_info=(f.type, f.value, f.getTracebackObject()),
                     )
                     return {"error": str(e)}
+                finally:
+                    self._pdus_in_flight.discard(event_id)
 
         await concurrently_execute(
             process_pdus_for_room, pdus_by_room.keys(), TRANSACTION_CONCURRENCY_LIMIT
@@ -586,9 +639,19 @@ class FederationServer(FederationBase):
         async def _process_edu(edu_dict: JsonDict) -> None:
             received_edus_counter.labels(**{SERVER_NAME_LABEL: self.server_name}).inc()
 
+            if self._dedupe_copies and self._is_duplicate_edu(origin, edu_dict):
+                logger.debug(
+                    "Ignoring copy of %s EDU from %s sent to %s: already handled",
+                    edu_dict.get("edu_type"),
+                    origin,
+                    transaction.destination,
+                )
+                return
+
             edu = Edu(
                 origin=origin,
-                destination=self.server_name,
+                # SynACK: the name of ours the transaction was sent to
+                destination=transaction.destination,
                 edu_type=edu_dict["edu_type"],
                 # Make a deep-copy as we mutate the content down below
                 content=copy.deepcopy(edu_dict["content"]),
@@ -1401,6 +1464,39 @@ class FederationServer(FederationBase):
             origin_server_ts=int(time_now),
             destination="",
         ).get_dict()
+
+    def _is_duplicate_pdu(self, event_id: str) -> bool:
+        """SynACK: whether this event is a copy of one already received.
+
+        A remote sends every event of a room separately to each of our server
+        names in it, in different transactions, usually at the same moment but
+        sometimes much later (when one of its queues is backed off). We hold
+        one copy of the room, so only the first copy is handled; the others
+        are acknowledged without work. A copy that arrives while the first is
+        still being handled counts as a duplicate too.
+        """
+        return event_id in self._pdus_in_flight or event_id in self._recent_pdus
+
+    def _is_duplicate_edu(self, origin: str, edu_dict: JsonDict) -> bool:
+        """SynACK: whether this EDU is a copy of one received moments ago.
+
+        To-device messages are never duplicated (a remote addresses each to the
+        recipient's own server name), so they are always handled.
+        """
+        edu_type = edu_dict.get("edu_type")
+        if not isinstance(edu_type, str) or edu_type == EduTypes.DIRECT_TO_DEVICE:
+            return False
+        try:
+            fingerprint = hashlib.sha256(
+                encode_canonical_json(edu_dict.get("content"))
+            ).hexdigest()
+        except Exception:
+            return False  # let normal processing deal with malformed content
+        key = (origin, edu_type, fingerprint)
+        if key in self._recent_edus:
+            return True
+        self._recent_edus[key] = True
+        return False
 
     async def _handle_received_pdu(self, origin: str, pdu: EventBase) -> None:
         """Process a PDU received in a federation /send/ transaction.

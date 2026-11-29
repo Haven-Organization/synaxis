@@ -356,6 +356,13 @@ class BaseFederationServlet:
                     "incoming-federation-request",
                 )
 
+            # SynACK: servlets that need to know which of our server names the
+            # request was addressed to opt in with this flag (MULTI_DOMAIN.md).
+            if getattr(self, "SYNACK_PASS_DESTINATION", False):
+                kwargs["destination"] = (
+                    request.federation_destination or self.server_name
+                )
+
             try:
                 with scope:
                     if origin and self.RATELIMIT:

@@ -84,6 +84,10 @@ class FederationSendServlet(BaseFederationServerServlet):
     # don't want to fill up the ratelimiter with blocked requests.
     RATELIMIT = False
 
+    # SynACK: a transaction is handled per (origin, destination), since a remote
+    # sends every event separately to each of our names that is in the room.
+    SYNACK_PASS_DESTINATION = True
+
     # This is when someone is trying to send us a bunch of data.
     async def on_PUT(
         self,
@@ -91,6 +95,7 @@ class FederationSendServlet(BaseFederationServerServlet):
         content: JsonDict,
         query: dict[bytes, list[bytes]],
         transaction_id: str,
+        destination: str | None = None,
     ) -> tuple[int, JsonDict]:
         """Called on PUT /send/<transaction_id>/
 
@@ -139,7 +144,7 @@ class FederationSendServlet(BaseFederationServerServlet):
             return 400, {"error": "Invalid transaction"}
 
         code, response = await self.handler.on_incoming_transaction(
-            origin, transaction_id, self.server_name, transaction_data
+            origin, transaction_id, destination or self.server_name, transaction_data
         )
 
         return code, response

@@ -38,8 +38,29 @@ logger = logging.getLogger(__name__)
 class TransactionActions:
     """Defines persistence actions that relate to handling Transactions."""
 
-    def __init__(self, datastore: DataStore):
+    def __init__(self, datastore: DataStore, primary_server_name: str | None = None):
         self.store = datastore
+        self._primary_server_name = primary_server_name
+
+    def _stored_transaction_id(self, transaction: Transaction) -> str:
+        """SynACK: the ID a received transaction is recorded under.
+
+        `received_transactions` is unique on (transaction_id, origin), but a
+        remote may number its transactions per destination, so transactions to
+        two of our names could share an ID. Those to an additional name are
+        recorded with the name as a prefix; those to the primary keep the plain
+        ID, so the table stays exactly as stock Synapse writes it.
+        """
+        transaction_id = transaction.transaction_id
+        if not transaction_id:
+            raise RuntimeError("Cannot persist a transaction with no transaction_id")
+        destination = transaction.destination
+        if self._primary_server_name is None or destination in (
+            None,
+            self._primary_server_name,
+        ):
+            return transaction_id
+        return f"{destination}|{transaction_id}"
 
     async def have_responded(
         self, origin: str, transaction: Transaction
@@ -51,9 +72,7 @@ class TransactionActions:
             `None` if we have not previously responded to this transaction or a
             2-tuple of `(int, dict)` representing the response code and response body.
         """
-        transaction_id = transaction.transaction_id
-        if not transaction_id:
-            raise RuntimeError("Cannot persist a transaction with no transaction_id")
+        transaction_id = self._stored_transaction_id(transaction)
 
         return await self.store.get_received_txn_response(transaction_id, origin)
 
@@ -61,9 +80,7 @@ class TransactionActions:
         self, origin: str, transaction: Transaction, code: int, response: JsonDict
     ) -> None:
         """Persist how we responded to a transaction."""
-        transaction_id = transaction.transaction_id
-        if not transaction_id:
-            raise RuntimeError("Cannot persist a transaction with no transaction_id")
+        transaction_id = self._stored_transaction_id(transaction)
 
         await self.store.set_received_txn_response(
             transaction_id, origin, code, response

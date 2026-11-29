@@ -13,15 +13,19 @@ import signedjson.sign
 import unpaddedbase64
 from signedjson.key import encode_verify_key_base64, get_verify_key
 
+from twisted.internet import defer
+from twisted.internet.defer import Deferred
 from twisted.internet.testing import MemoryReactor
 from twisted.web.resource import Resource
 
-from synapse.api.constants import APP_SERVICE_REGISTRATION_TYPE
+from synapse.api.constants import APP_SERVICE_REGISTRATION_TYPE, EduTypes
 from synapse.api.errors import SynapseError
 from synapse.appservice import ApplicationService
 from synapse.config._base import ConfigError
 from synapse.config.homeserver import HomeServerConfig
 from synapse.crypto.keyring import VerifyJsonRequest
+from synapse.events import EventBase
+from synapse.logging.context import make_deferred_yieldable
 from synapse.rest import admin
 from synapse.rest.client import login, media, register, room, user_directory
 from synapse.rest.key.v2 import KeyResource
@@ -678,3 +682,207 @@ class MultiDomainSsoTestCase(unittest.HomeserverTestCase):
         )
         self.assertEqual(channel.code, 400, channel.json_body)
         self.assertIn("not available", channel.json_body["error"])
+
+
+class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
+    """Phase 3 (inbound): a remote sends every event and EDU of a room separately
+    to each of our names in it. Each copy must be accepted without a 429 and
+    without being mistaken for another transaction, and handled only once."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
+    REMOTE = "remote.example"
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        # These tests advance the clock past the startup self-check, which would
+        # make real DNS lookups for our names; not what is tested here.
+        async def no_check() -> None:
+            pass
+
+        hs.get_multi_domain_handler().check_all = no_check  # type: ignore[method-assign]
+        self.fed_server = hs.get_federation_server()
+        self.edus: list[tuple[str, JsonDict]] = []
+
+        async def on_test_edu(origin: str, content: JsonDict) -> None:
+            self.edus.append((origin, content))
+
+        registry = hs.get_federation_registry()
+        registry.register_edu_handler("org.synack.test", on_test_edu)
+        registry.register_edu_handler(EduTypes.DIRECT_TO_DEVICE, on_test_edu)
+
+        self.handled_pdus: list[str] = []
+        self.pdu_gate: "Deferred[None] | None" = None
+
+        async def handle_received_pdu(origin: str, pdu: EventBase) -> None:
+            self.handled_pdus.append(pdu.event_id)
+            if self.pdu_gate is not None:
+                await make_deferred_yieldable(self.pdu_gate)
+
+        self.fed_server._handle_received_pdu = handle_received_pdu  # type: ignore[method-assign]
+
+        user = self.register_user("alice", "pass")
+        tok = self.login("alice", "pass")
+        self.room_id = self.helper.create_room_as(user, tok=tok)
+        # Any event of the room will do as "a PDU sent to us" (the handling
+        # itself is replaced above). Not the create event: in room version 12 it
+        # has no room_id.
+        member = self.get_success(
+            hs.get_storage_controllers().state.get_current_state_event(
+                self.room_id, "m.room.member", user
+            )
+        )
+        assert member is not None
+        self.event_id = member.event_id
+        self.pdu = member.get_pdu_json()
+
+    def _send(
+        self,
+        destination: str,
+        txn_id: str,
+        pdus: list[JsonDict] | None = None,
+        edus: list[JsonDict] | None = None,
+    ) -> "Deferred[tuple[int, JsonDict]]":
+        return defer.ensureDeferred(
+            self.fed_server.on_incoming_transaction(
+                self.REMOTE,
+                txn_id,
+                destination,
+                {
+                    "origin": self.REMOTE,
+                    "origin_server_ts": self.clock.time_msec(),
+                    "pdus": pdus or [],
+                    "edus": edus or [],
+                },
+            )
+        )
+
+    def test_concurrent_transactions_to_each_name_are_both_accepted(self) -> None:
+        self.pdu_gate = Deferred()
+        first = self._send(PRIMARY, "t1", pdus=[self.pdu])
+        self.pump()
+        self.assertFalse(first.called)  # still processing
+
+        # Same remote, other name of ours, while the first is in flight
+        second = self._send(
+            SECOND, "t9", edus=[{"edu_type": "org.synack.test", "content": {"n": 1}}]
+        )
+        code, _ = self.get_success(second)
+        self.assertEqual(code, 200)
+
+        # Another transaction to the *same* name is still refused, as in stock
+        third = self._send(
+            PRIMARY, "t2", edus=[{"edu_type": "org.synack.test", "content": {"n": 2}}]
+        )
+        code, _ = self.get_success(third)
+        self.assertEqual(code, 429)
+
+        self.pdu_gate.callback(None)
+        code, _ = self.get_success(first)
+        self.assertEqual(code, 200)
+
+    def test_same_transaction_id_to_each_name_is_not_mistaken_for_a_retry(self) -> None:
+        # A remote numbering transactions per destination can reuse an ID.
+        for destination, n in ((PRIMARY, 1), (SECOND, 2)):
+            code, _ = self.get_success(
+                self._send(
+                    destination,
+                    "1",
+                    edus=[{"edu_type": "org.synack.test", "content": {"n": n}}],
+                )
+            )
+            self.assertEqual(code, 200)
+        self.assertEqual([c["n"] for _, c in self.edus], [1, 2])
+
+        # A real retry (same destination, same ID) is still answered from the
+        # stored response without handling anything again.
+        self.reactor.advance(60)
+        code, _ = self.get_success(
+            self._send(
+                SECOND,
+                "1",
+                edus=[{"edu_type": "org.synack.test", "content": {"n": 3}}],
+            )
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(len(self.edus), 2)
+
+    def test_pdu_copies_are_handled_once(self) -> None:
+        for destination, txn in ((PRIMARY, "a1"), (SECOND, "b1")):
+            code, response = self.get_success(
+                self._send(destination, txn, pdus=[self.pdu])
+            )
+            self.assertEqual(code, 200)
+            # Every copy is acknowledged as fine
+            self.assertEqual(response["pdus"], {self.event_id: {}})
+        self.assertEqual(self.handled_pdus, [self.event_id])
+
+        # A copy that comes much later (the sender's queue for one name was
+        # backed off) is recognised too.
+        self.reactor.advance(10 * 60)
+        self.get_success(self._send(SECOND, "b2", pdus=[self.pdu]))
+        self.assertEqual(self.handled_pdus, [self.event_id])
+
+    def test_pdu_copy_arriving_while_first_is_handled(self) -> None:
+        self.pdu_gate = Deferred()
+        first = self._send(PRIMARY, "a1", pdus=[self.pdu])
+        self.pump()
+        code, response = self.get_success(self._send(SECOND, "b1", pdus=[self.pdu]))
+        self.assertEqual(code, 200)
+        self.assertEqual(response["pdus"], {self.event_id: {}})
+        self.pdu_gate.callback(None)
+        self.get_success(first)
+        self.assertEqual(self.handled_pdus, [self.event_id])
+
+    def test_edu_copies_are_handled_once(self) -> None:
+        edu = {
+            "edu_type": "org.synack.test",
+            "content": {"user_id": "@x:remote.example"},
+        }
+        self.get_success(self._send(PRIMARY, "a1", edus=[edu]))
+        self.get_success(self._send(SECOND, "b1", edus=[edu]))
+        self.assertEqual(len(self.edus), 1)
+
+        # Different content is a different EDU
+        other = {
+            "edu_type": "org.synack.test",
+            "content": {"user_id": "@y:remote.example"},
+        }
+        self.get_success(self._send(SECOND, "b2", edus=[other]))
+        self.assertEqual(len(self.edus), 2)
+
+        # Identical EDUs repeated later (e.g. typing keep-alives) are handled
+        self.reactor.advance(30)
+        self.get_success(self._send(PRIMARY, "a2", edus=[edu]))
+        self.assertEqual(len(self.edus), 3)
+
+    def test_to_device_is_never_deduplicated(self) -> None:
+        edu = {
+            "edu_type": EduTypes.DIRECT_TO_DEVICE,
+            "content": {
+                "sender": "@x:remote.example",
+                "type": "m.test",
+                "message_id": "m1",
+                "messages": {},
+            },
+        }
+        self.get_success(self._send(PRIMARY, "a1", edus=[edu]))
+        self.get_success(self._send(SECOND, "b1", edus=[edu]))
+        self.assertEqual(len(self.edus), 2)
+
+
+class SingleDomainInboundIsStockTestCase(unittest.HomeserverTestCase):
+    def test_no_deduplication_without_additional_names(self) -> None:
+        fed_server = self.hs.get_federation_server()
+        self.assertFalse(fed_server._dedupe_copies)
