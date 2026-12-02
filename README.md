@@ -282,11 +282,15 @@ Each [release](https://github.com/Haven-Organization/synaxis/releases) has an
 Arch Linux package, `synaxis-<version>-x86_64.pkg.tar.zst`. It uses the same
 paths, systemd units (`synapse.service`, `synapse-worker@.service`), `synapse`
 user and Python module as Arch's `matrix-synapse` package, and takes its place.
+The same package is on the AUR as
+[`synaxis`](https://aur.archlinux.org/packages/synaxis), which builds it from
+the release tag (for example `yay -S synaxis`).
 
 **Switching from Arch's `matrix-synapse`:**
 
 1. Download the package and check it against `SHA256SUMS`.
-2. Install it, and answer yes when pacman asks to remove `matrix-synapse`:
+2. Install it, or the AUR package, and answer yes when asked to remove
+   `matrix-synapse`:
 
    ```sh
    pacman -U synaxis-0.1.0+synapse.1.166.0-2-x86_64.pkg.tar.zst

@@ -56,6 +56,12 @@ A Synaxis version has our own number first and the upstream release after a
 4. The `Synaxis release` workflow builds the Arch package from the tag,
    creates a draft release with the notes, and attaches the package and
    `SHA256SUMS`. Review the draft on GitHub and publish it.
+5. Update the `synaxis` package on the AUR: clone
+   `ssh://aur@aur.archlinux.org/synaxis.git`, copy in `packaging/arch/`
+   (`LICENSE-0BSD` as `LICENSE`, without `.gitignore`), keep the AUR copy's
+   `# Maintainer:` line at the top of `PKGBUILD`, run
+   `makepkg --printsrcinfo > .SRCINFO`, commit and push. The AUR package
+   builds from the release tag on GitHub, so push it after the tag.
 
 To rebuild the files of an existing tag, run the workflow by hand from the
 Actions tab and give the tag; the packaging files then come from the branch
