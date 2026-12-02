@@ -1,18 +1,148 @@
 # Synaxis
 
+**One Matrix homeserver, several server names.**
+
 Synaxis is a fork of [Synapse](https://github.com/element-hq/synapse), the
-Matrix homeserver, with a small set of meaningful, opinionated changes.
+Matrix homeserver. Its defining feature is **multi-domain support**: a single
+deployment can be the homeserver for `example.org` and `example.com` (and more)
+at the same time, with one database, one media store and one set of workers,
+and without storing anything twice.
 
-It tracks upstream Synapse releases. The current release is **Synaxis 0.1.0**,
-based on **Synapse v1.166.0** (full version `0.1.0+synapse.1.166.0`; see
-"Versioning" in [SYNAXIS.md](SYNAXIS.md)). Everything not listed below behaves exactly like stock
-Synapse, so the [upstream documentation](https://element-hq.github.io/synapse/latest/)
-applies as is. The original Synapse README is kept in
-[README.rst](README.rst).
+The current release is **Synaxis 0.1.0**, based on **Synapse v1.166.0** (full
+version `0.1.0+synapse.1.166.0`). Synaxis tracks upstream Synapse releases.
+Everything not described here behaves exactly like stock Synapse, so the
+[upstream documentation](https://element-hq.github.io/synapse/latest/) applies
+as is. The original Synapse README is kept in [README.rst](README.rst).
 
-## Changes from stock Synapse
+- [Multi-domain support](#multi-domain-support)
+- [Other changes from stock Synapse](#other-changes-from-stock-synapse)
+- [Installing](#installing)
+- [Versioning and maintenance](#versioning-and-maintenance)
+- [License](#license)
 
-### 1. HTTP Range requests for media
+## Multi-domain support
+
+### Why
+
+With stock Synapse, every server name needs its own homeserver: its own
+database, media store, workers and upgrades. When users of two of your names
+share rooms, which is the usual case for a community or an organisation with
+more than one domain, each server stores its own full copy of those rooms and
+the two servers federate with each other for every message, typing
+notification and read receipt.
+
+With Synaxis, those names are one server:
+
+- **Nothing is stored twice.** A room your names share exists once: one copy of
+  each event, one copy of each media file.
+- **No federation between your own names.** A message from `@alice:example.org`
+  is visible to `@bob:example.com` the moment it is stored.
+- **One deployment to run.** One database, one media store, one set of workers,
+  one upgrade.
+
+### What each name looks like from outside
+
+To clients and to the rest of the federation, every name is a complete,
+independent homeserver:
+
+- its own users, its own signing key, its own `/.well-known` files and its own
+  client and federation endpoints;
+- events, requests and EDUs are signed by the name they belong to: an event by
+  its sender's name, typing and receipts by their user's name, requests about a
+  room by a name of yours that is in the room;
+- each name joins, leaves and is banned from rooms on its own, and server ACLs
+  apply to each name separately;
+- the same username can exist on every name: `@alice:example.org` and
+  `@alice:example.com` are separate accounts. Logging in with a bare username
+  picks the account on the name you log in through.
+
+When several of your names are in a room, other servers deliver everything to
+each of them, often at the same moment. Synaxis accepts those copies in
+parallel without slowing the senders down, and handles each event and EDU once.
+
+### Setting it up
+
+`server_name` stays as it is and becomes the **primary** name. Additional names
+are listed in `homeserver.yaml`, each with its own signing key:
+
+```yaml
+server_name: example.org
+signing_key_path: /etc/synapse/example.org.signing.key
+
+additional_server_names:
+  - server_name: example.com
+    signing_key_path: /etc/synapse/example.com.signing.key
+    public_baseurl: https://matrix.example.com/
+    # Optional: further HTTP hosts that address this name
+    hosts: [matrix.example.com]
+```
+
+A missing signing key is generated with `--generate-keys`, as for the primary.
+
+Then, for every additional name:
+
+1. **Give it HTTP hosts of its own.** Some requests, such as other servers
+   fetching `/_matrix/key/v2/server`, say nothing about which name they are
+   for except the host they were sent to. A name is addressed by its server
+   name, the host of its `public_baseurl` and any `hosts` listed, and a host
+   can belong to one name only.
+2. **Pass the `Host` header through** your reverse proxy, on the client and
+   the federation listeners.
+3. **Publish its delegation** (`/.well-known/matrix/server` and `client`, or
+   SRV records) as for any homeserver. Synaxis serves the right well-known for
+   each host itself if requests reach it.
+
+A misconfigured proxy is caught early instead of failing silently:
+
+- **Self-check.** Shortly after startup and every 6 hours, Synaxis fetches each
+  name's keys through the public route, the way other servers do, and logs an
+  error naming the likely cause if a name answers as another one or cannot be
+  reached.
+- **Fail closed.** Registration, login with a bare username and username
+  availability refuse requests whose host addresses none of your names, so a
+  broken proxy cannot create accounts on the wrong name.
+- **Admin API.** `GET /_synapse/admin/v1/multi_domain` shows the last check of
+  every name and any unknown hosts seen; add `?check=true` to run the check
+  now.
+
+### Requirements and limits
+
+- **One worker for all incoming `/send` requests.** Duplicate deliveries are
+  recognised inside the process that receives them, so every federation
+  `/send` request, for every name, must reach the same process (the main
+  process or a single federation worker).
+- **SSO, OIDC, SAML and CAS logins** work on the primary name only; their
+  callback URLs are tied to one public base URL. Password login works on
+  every name.
+- **Matrix Authentication Service** (delegated auth) is supported on the
+  primary name only, because its API identifies users by localpart alone.
+- **Application services** work on every name. A registration file may set
+  `synaxis_server_name` to the name its users belong to; without it, the
+  primary is used, as in stock Synapse.
+- **The user directory is separate per name.** Each name lists its own users
+  and finds the other names' users the way it finds remote users, through
+  shared rooms.
+- **Server notices** are sent by the primary name's notices user.
+
+### Compatibility and migration
+
+- **With a single server name, nothing changes.** None of the multi-domain
+  code paths run, and Synaxis behaves like the Synapse release it is based on.
+- **No schema changes.** Multi-domain support adds no tables and changes none.
+  An existing Synapse database becomes the primary name as it is: add
+  `additional_server_names` and restart.
+- **Going back to stock Synapse** keeps the primary name.
+  `POST /_synapse/admin/v1/multi_domain/retire` deactivates an additional
+  name's users and, once they have left their rooms, deletes their accounts;
+  then remove `additional_server_names` and install stock Synapse. History
+  stays, as for any departed user.
+
+The design, every decision and the implementation notes are in
+[MULTI_DOMAIN.md](MULTI_DOMAIN.md).
+
+## Other changes from stock Synapse
+
+### HTTP Range requests for media
 
 Stock Synapse always sends the whole file, so seeking in audio and video does
 not work in Chromium-based clients such as Element Desktop. Synaxis answers
@@ -26,7 +156,7 @@ not work in Chromium-based clients such as Element Desktop. Synaxis answers
 - A single byte range is supported, which is what browsers send when seeking.
   Anything else is ignored and gets the full file.
 
-### 2. Remote media on the legacy endpoints is fetched over federation
+### Remote media on the legacy endpoints is fetched over federation
 
 When a client asks for remote media through the old unauthenticated endpoints
 (`/_matrix/media/v3/download` and `/_matrix/media/v3/thumbnail`, also `r0`),
@@ -39,7 +169,7 @@ falls back to the old protocol only if the origin does not support the new
 one. What the client receives is unchanged. This matters mostly for servers
 that set `enable_authenticated_media: false` to keep older clients working.
 
-### 3. Optional fallback for remote media through another homeserver
+### Optional fallback for remote media through another homeserver
 
 Some origin servers refuse media requests from particular homeservers, for
 example behind a WAF that blocks their address range. Synaxis can retry a
@@ -56,7 +186,7 @@ remote_media_fetch_fallback:
 The fallback is only tried after the normal fetch has failed. The access token
 is a credential for that account, so keep your `homeserver.yaml` private.
 
-### 4. Per-user upload size limits
+### Per-user upload size limits
 
 Server admins can give individual users a different maximum upload size than
 `max_upload_size`, larger or smaller, through an admin API that works like
@@ -98,7 +228,7 @@ own limit (nginx `client_max_body_size`), which must also allow the size.
   reports each user's own limit. A `get_media_config_for_user` module callback,
   if configured, still takes precedence.
 
-### 5. Per-user download size limits
+### Per-user download size limits
 
 Synapse refuses to fetch remote media larger than `max_upload_size` from other
 servers. Synaxis lets admins give individual users a different limit, larger or
@@ -135,14 +265,7 @@ max_download_size_override_limit: 4G
   a valid access token, and the default otherwise.
 - Only local users can have an override.
 
-### 6. Several server names from one deployment
-
-One Synaxis deployment can be the homeserver for more than one server name,
-sharing one database, one media store and one set of workers, without storing
-anything twice. With a single server name, nothing changes. See
-[MULTI_DOMAIN.md](MULTI_DOMAIN.md) for the design, configuration and limits.
-
-### 7. Reported name and version
+### Reported name and version
 
 The federation version endpoint (`/_matrix/federation/v1/version`), which
 federation testers, server lists and client developer tools display, reports
@@ -157,12 +280,18 @@ Build and install Synaxis the same way as Synapse from source; see the
 [upstream installation guide](https://element-hq.github.io/synapse/latest/setup/installation.html).
 The Python package name (`matrix-synapse`), module name (`synapse`) and
 configuration format are unchanged, so Synaxis is a drop-in replacement for the
-Synapse release it is based on.
+Synapse release it is based on: an existing deployment keeps its database,
+media and configuration, and multi-domain support is switched on later by
+adding `additional_server_names`.
 
-## Maintaining the fork
+## Versioning and maintenance
 
-How the changes are tracked and how upstream releases are merged is described
-in [SYNAXIS.md](SYNAXIS.md).
+A Synaxis version is our own number followed by the Synapse release it is
+based on: `0.1.0+synapse.1.166.0` is Synaxis 0.1.0 on Synapse 1.166.0. Releases
+are tagged `synaxis-v<version>`.
+
+How the changes are tracked, how versions are bumped and how upstream releases
+are merged is described in [SYNAXIS.md](SYNAXIS.md).
 
 ## License
 

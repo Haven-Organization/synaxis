@@ -1,9 +1,10 @@
-# Multi-domain Synaxis (design, branch `multi-domain`)
+# Multi-domain Synaxis (design)
 
-Status: phases 0 to 3 implemented and tested locally, including against a
-stock server (see "Phases"); phase 4 (hardening) and the live test remain. Based on Synaxis `a35b7236a8` (Synapse
-v1.166.0). Not deployed anywhere; the first live test will use new test
-subdomains, never a production server.
+Status: released in Synaxis 0.1.0 (Synapse v1.166.0). All phases are
+implemented; the full test suite also passes with test users on an additional
+name. It has been tested live with two server names in large federated rooms,
+and runs in production with a single name. Server notices per name (decision 5)
+are still open. A summary for users is in [README.md](README.md).
 
 ## Goal
 
