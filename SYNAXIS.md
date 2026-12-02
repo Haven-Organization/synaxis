@@ -13,7 +13,8 @@ how those patches are tracked and how new upstream releases are merged.
   was merged (tag and commit). It is the reference point for everything below.
 
 Files that exist only in Synaxis: `README.md`, `SYNAXIS.md`, `.synaxis/`,
-`scripts-dev/synaxis-sync-upstream.sh`, and a block at the end of `.gitignore`.
+`scripts-dev/synaxis-sync-upstream.sh`, `packaging/`,
+`.github/workflows/synaxis-release.yml`, and a block at the end of `.gitignore`.
 
 `.github/dependabot.yml` is deleted in Synaxis. Dependency updates arrive
 through upstream release merges, so the fork does not take separate Dependabot
@@ -42,6 +43,25 @@ A Synaxis version has our own number first and the upstream release after a
   from upstream's `v1.x.y` tags, which this repository also carries.
 - Packages use the full version as is (`+` is allowed in Arch `pkgver`, and
   `vercmp` orders our number first, the upstream version second).
+
+## Releasing
+
+1. Bump `SYNAXIS_VERSION` (see "Versioning"), the version named in
+   `README.md`, and `_synaxisver` / `_synapsever` in `packaging/arch/PKGBUILD`
+   (reset `pkgrel` to 1). The package build fails if they disagree with the
+   code.
+2. Write the release notes as `.synaxis/release-notes/<full version>.md`.
+3. Commit, then tag and push: `git tag -a 'synaxis-v<full version>' -m 'Synaxis <version>, based on Synapse <version>'`
+   and `git push origin main 'refs/tags/synaxis-v<full version>'`.
+4. The `Synaxis release` workflow builds the Arch package from the tag,
+   creates a draft release with the notes, and attaches the package and
+   `SHA256SUMS`. Review the draft on GitHub and publish it.
+
+To rebuild the files of an existing tag, run the workflow by hand from the
+Actions tab and give the tag; the packaging files then come from the branch
+it runs from. To build the package locally:
+`cd packaging/arch && makepkg -s` (from the published tag) or
+`SYNAXIS_REPO=file://$PWD/../.. makepkg -s` (from a tag in this clone).
 
 ## Seeing what Synaxis changes
 

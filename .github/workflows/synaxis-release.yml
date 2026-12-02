@@ -1,0 +1,100 @@
+# Synaxis: build the release files for a `synaxis-v*` tag and attach them to a
+# draft GitHub release, which is then reviewed and published by hand.
+#
+# Runs on its own for every pushed `synaxis-v*` tag. To build an existing tag
+# again (or one that predates this workflow), run it by hand from the Actions
+# tab with the tag name; the packaging files are then taken from the branch
+# the run starts from, and the source from the tag.
+name: Synaxis release
+
+on:
+  push:
+    tags: ["synaxis-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag, for example synaxis-v0.1.0+synapse.1.166.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: synaxis-release-${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  arch-package:
+    name: Arch Linux package
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git github-cli
+
+      - uses: actions/checkout@v4
+        with:
+          # all history and tags: the package is built from the tag
+          fetch-depth: 0
+
+      - name: Check the tag and the package version
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          case "$TAG" in
+            synaxis-v*) ;;
+            *) echo "::error::Not a Synaxis release tag: $TAG"; exit 1 ;;
+          esac
+          VERSION="${TAG#synaxis-v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+synapse\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $TAG is not synaxis-v<x.y.z>+synapse.<x.y.z>"; exit 1
+          fi
+          git rev-parse -q --verify "refs/tags/$TAG^{commit}" >/dev/null ||
+            { echo "::error::Tag $TAG does not exist"; exit 1; }
+          PKGVER=$(cd packaging/arch && source PKGBUILD && echo "$pkgver")
+          if [ "$PKGVER" != "$VERSION" ]; then
+            echo "::error::packaging/arch/PKGBUILD builds $PKGVER, the tag is $VERSION"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build the package
+        run: |
+          set -euo pipefail
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          sudo -u builder git config --global --add safe.directory '*'
+          cp -r packaging/arch /home/builder/arch
+          chown -R builder: /home/builder/arch
+          cd /home/builder/arch
+          # The test suite runs in the tests workflow; building from this
+          # checkout avoids cloning the repository a second time.
+          sudo -u builder env SYNAXIS_REPO="file://$GITHUB_WORKSPACE" \
+            makepkg --syncdeps --noconfirm --nocheck
+          mkdir -p "$GITHUB_WORKSPACE/release"
+          cp "synaxis-$VERSION-"*"-x86_64.pkg.tar.zst" "$GITHUB_WORKSPACE/release/"
+          cd "$GITHUB_WORKSPACE/release"
+          ls -la
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attach to a draft release
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            NOTES=".synaxis/release-notes/$VERSION.md"
+            if [ -f "$NOTES" ]; then
+              notes=(--notes-file "$NOTES")
+            else
+              notes=(--notes "Synaxis ${VERSION%%+*}, based on Synapse ${VERSION#*+synapse.}. See the README for what Synaxis changes.")
+            fi
+            gh release create "$TAG" --draft --verify-tag \
+              --title "Synaxis ${VERSION%%+*} (Synapse ${VERSION#*+synapse.})" "${notes[@]}"
+          fi
+          gh release upload "$TAG" release/* --clobber

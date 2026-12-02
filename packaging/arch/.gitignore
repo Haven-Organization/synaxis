@@ -1,0 +1,6 @@
+# makepkg output
+/synaxis/
+/src/
+/pkg/
+*.pkg.tar.*
+*.log

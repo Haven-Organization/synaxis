@@ -18,7 +18,7 @@ BASE_FILE=.synaxis/UPSTREAM_BASE
 UPSTREAM_REMOTE=${SYNAXIS_UPSTREAM_REMOTE:-upstream}
 UPSTREAM_URL=https://github.com/element-hq/synapse.git
 # Files that only exist in Synaxis and are never part of an upstream comparison.
-FORK_ONLY=(':!README.md' ':!SYNAXIS.md' ':!.synaxis' ':!scripts-dev/synaxis-sync-upstream.sh')
+FORK_ONLY=(':!README.md' ':!SYNAXIS.md' ':!.synaxis' ':!scripts-dev/synaxis-sync-upstream.sh' ':!packaging' ':!.github/workflows/synaxis-release.yml')
 
 base_tag=$(sed -n 's/^tag: //p' "$BASE_FILE")
 base_commit=$(sed -n 's/^commit: //p' "$BASE_FILE")
