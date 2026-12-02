@@ -49,8 +49,8 @@ from synapse.http.site import SynapseRequest
 from synapse.media._base import DEFAULT_MAX_TIMEOUT_MS, MAXIMUM_ALLOWED_MAX_TIMEOUT_MS
 from synapse.media.thumbnailer import ANIMATED_THUMBNAIL_TYPE, ThumbnailProvider
 from synapse.types import JsonDict
-from synapse.util import SYNAPSE_VERSION
 from synapse.util.ratelimitutils import FederationRateLimiter
+from synapse.util.synaxis_version import SYNAXIS_FULL_VERSION
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -710,9 +710,10 @@ class FederationVersionServlet(BaseFederationServlet):
         return (
             200,
             {
+                # Synaxis: report the fork's own name and version.
                 "server": {
-                    "name": "Synapse",
-                    "version": SYNAPSE_VERSION,
+                    "name": "Synaxis",
+                    "version": SYNAXIS_FULL_VERSION,
                 }
             },
         )

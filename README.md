@@ -3,8 +3,9 @@
 Synaxis is a fork of [Synapse](https://github.com/element-hq/synapse), the
 Matrix homeserver, with a small set of meaningful, opinionated changes.
 
-It tracks upstream Synapse releases and is currently based on
-**Synapse v1.166.0**. Everything not listed below behaves exactly like stock
+It tracks upstream Synapse releases. The current release is **Synaxis 0.1.0**,
+based on **Synapse v1.166.0** (full version `0.1.0+synapse.1.166.0`; see
+"Versioning" in [SYNAXIS.md](SYNAXIS.md)). Everything not listed below behaves exactly like stock
 Synapse, so the [upstream documentation](https://element-hq.github.io/synapse/latest/)
 applies as is. The original Synapse README is kept in
 [README.rst](README.rst).
@@ -133,6 +134,22 @@ max_download_size_override_limit: 4G
   `/_matrix/media` endpoints use the user's limit only when the request carries
   a valid access token, and the default otherwise.
 - Only local users can have an override.
+
+### 6. Several server names from one deployment
+
+One Synaxis deployment can be the homeserver for more than one server name,
+sharing one database, one media store and one set of workers, without storing
+anything twice. With a single server name, nothing changes. See
+[MULTI_DOMAIN.md](MULTI_DOMAIN.md) for the design, configuration and limits.
+
+### 7. Reported name and version
+
+The federation version endpoint (`/_matrix/federation/v1/version`), which
+federation testers, server lists and client developer tools display, reports
+`{"name": "Synaxis", "version": "0.1.0+synapse.1.166.0"}`. The `Server` header,
+the User-Agent of outgoing requests and the admin API's `server_version` keep
+the Synapse version, so tools that read it to decide what the server supports
+keep working.
 
 ## Installing
 

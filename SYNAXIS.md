@@ -27,6 +27,22 @@ Synaxis is AGPL only. `LICENSE-COMMERCIAL` is deleted and the license fields in
 file, keep the AGPL-only version. Copyright and license headers inside source
 files are upstream's and are left as they are.
 
+## Versioning
+
+A Synaxis version has our own number first and the upstream release after a
+`+`: `0.1.0+synapse.1.166.0` is Synaxis 0.1.0 based on Synapse 1.166.0.
+
+- Our number lives in `synapse/util/synaxis_version.py` (`SYNAXIS_VERSION`).
+  The upstream part is read from the installed package at run time.
+- Bump the minor number for a new feature and the patch number for fixes. An
+  upstream merge with nothing else changed is a patch release too, so no two
+  releases differ only after the `+`.
+- Tag each release `synaxis-v<full version>`, for example
+  `synaxis-v0.1.0+synapse.1.166.0`. The `synaxis-` prefix keeps our tags apart
+  from upstream's `v1.x.y` tags, which this repository also carries.
+- Packages use the full version as is (`+` is allowed in Arch `pkgver`, and
+  `vercmp` orders our number first, the upstream version second).
+
 ## Seeing what Synaxis changes
 
 ```sh
@@ -50,6 +66,8 @@ Current patches and the files they touch:
 | Remote media fallback through another homeserver | `synapse/config/repository.py`, `synapse/media/media_repository.py` |
 | Per-user upload size overrides | `synapse/storage/schema/main/delta/95/50_synaxis_upload_size_override.sql`, `synapse/storage/databases/main/upload_size_override.py`, `synapse/storage/databases/main/__init__.py`, `synapse/app/generic_worker.py`, `synapse/rest/admin/upload_size_override.py`, `synapse/rest/admin/__init__.py`, `synapse/config/repository.py`, `synapse/app/_base.py`, `synapse/rest/media/upload_resource.py`, `synapse/rest/media/config_resource.py`, `synapse/rest/client/media.py` |
 | Per-user download size overrides | `synapse/storage/schema/main/delta/95/51_synaxis_download_size_override.sql`, `synapse/storage/databases/main/download_size_override.py`, `synapse/storage/databases/main/__init__.py`, `synapse/app/generic_worker.py`, `synapse/rest/admin/download_size_override.py`, `synapse/rest/admin/__init__.py`, `synapse/config/repository.py`, `synapse/media/media_repository.py`, `synapse/media/thumbnailer.py`, `synapse/rest/client/media.py`, `synapse/rest/media/download_resource.py`, `synapse/rest/media/thumbnail_resource.py` |
+| Several server names from one deployment | see `MULTI_DOMAIN.md` |
+| Reported name and version | `synapse/util/synaxis_version.py`, `synapse/federation/transport/server/federation.py` |
 
 Tests for the first three are in `tests/media/test_base.py`,
 `tests/media/test_media_storage.py` and `tests/rest/client/test_media.py`;
@@ -139,6 +157,7 @@ The file lists are written to `.git/synaxis-sync/` (`upstream-changes`,
 
 - If a patch was dropped or changed, update `README.md` and the table above,
   and change the base version named in `README.md`.
+- Bump `SYNAXIS_VERSION` (see "Versioning") and the version named in `README.md`.
 - Commit the merge. The commit message is prepared as `Merge Synapse <tag>`.
 
 To abandon a merge in progress: `git merge --abort`.
