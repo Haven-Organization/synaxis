@@ -282,9 +282,14 @@ Each [release](https://github.com/Haven-Organization/synaxis/releases) has an
 Arch Linux package, `synaxis-<version>-x86_64.pkg.tar.zst`. It uses the same
 paths, systemd units (`synapse.service`, `synapse-worker@.service`), `synapse`
 user and Python module as Arch's `matrix-synapse` package, and takes its place.
-The same package is on the AUR as
-[`synaxis`](https://aur.archlinux.org/packages/synaxis), which builds it from
-the release tag (for example `yay -S synaxis`).
+It is also on the AUR in three forms:
+
+- [`synaxis`](https://aur.archlinux.org/packages/synaxis) builds the latest
+  release from source;
+- [`synaxis-bin`](https://aur.archlinux.org/packages/synaxis-bin) installs the
+  release's prebuilt package;
+- [`synaxis-git`](https://aur.archlinux.org/packages/synaxis-git) builds the
+  latest commit on `main`.
 
 **Switching from Arch's `matrix-synapse`:**
 

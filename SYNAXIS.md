@@ -13,8 +13,9 @@ how those patches are tracked and how new upstream releases are merged.
   was merged (tag and commit). It is the reference point for everything below.
 
 Files that exist only in Synaxis: `README.md`, `SYNAXIS.md`, `.synaxis/`,
-`scripts-dev/synaxis-sync-upstream.sh`, `packaging/`,
-`.github/workflows/synaxis-release.yml`, and a block at the end of `.gitignore`.
+`scripts-dev/synaxis-sync-upstream.sh`, `scripts-dev/synaxis-aur.sh`,
+`packaging/`, `.github/workflows/synaxis-release.yml`,
+`.github/workflows/synaxis-aur-git.yml`, and a block at the end of `.gitignore`.
 
 `.github/dependabot.yml` is deleted in Synaxis. Dependency updates arrive
 through upstream release merges, so the fork does not take separate Dependabot
@@ -56,12 +57,18 @@ A Synaxis version has our own number first and the upstream release after a
 4. The `Synaxis release` workflow builds the Arch package from the tag,
    creates a draft release with the notes, and attaches the package and
    `SHA256SUMS`. Review the draft on GitHub and publish it.
-5. Update the `synaxis` package on the AUR: clone
-   `ssh://aur@aur.archlinux.org/synaxis.git`, copy in `packaging/arch/`
-   (`LICENSE-0BSD` as `LICENSE`, without `.gitignore`), keep the AUR copy's
-   `# Maintainer:` line at the top of `PKGBUILD`, run
-   `makepkg --printsrcinfo > .SRCINFO`, commit and push. The AUR package
-   builds from the release tag on GitHub, so push it after the tag.
+5. Update `synaxis` and `synaxis-bin` on the AUR (Haven Software account).
+   For each: clone `ssh://aur@aur.archlinux.org/<package>.git`, run
+   `scripts-dev/synaxis-aur.sh <package> <clone>`, commit and push. Both
+   install the release tag, so push them after the release is published. For
+   `synaxis-bin`, first set `_relpkgrel` (the release package's pkgrel) and
+   `sha256sums` (from the release's `SHA256SUMS`) in
+   `packaging/arch-bin/PKGBUILD`.
+
+`synaxis-git` needs nothing: the `Synaxis AUR git` workflow pushes it with a
+new pkgver on every push to `main`, using the `AUR_SSH_PRIVATE_KEY` secret.
+The three PKGBUILDs are in `packaging/arch`, `packaging/arch-bin` and
+`packaging/arch-git`; dependency and file changes go into all three.
 
 To rebuild the files of an existing tag, run the workflow by hand from the
 Actions tab and give the tag; the packaging files then come from the branch

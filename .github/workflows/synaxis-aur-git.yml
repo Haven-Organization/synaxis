@@ -1,0 +1,80 @@
+# Synaxis: keep the synaxis-git package on the AUR current. On every push to
+# main, copy packaging/arch-git (with the shared files from packaging/arch) to
+# the AUR with pkgver set to the pushed commit, and push it if anything changed.
+#
+# Needs the AUR_SSH_PRIVATE_KEY secret: the private key of the AUR account
+# that maintains synaxis-git.
+name: Synaxis AUR git
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: synaxis-aur-git
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Update synaxis-git
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # A full upgrade, not a partial `pacman -Sy`, so libraries stay consistent
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh
+
+      - uses: actions/checkout@v4
+        with:
+          # the whole history: pkgver counts the commits
+          fetch-depth: 0
+
+      - name: Compute pkgver
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          synaxis=$(sed -n 's/^SYNAXIS_VERSION = "\(.*\)"$/\1/p' synapse/util/synaxis_version.py)
+          synapse=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n1)
+          pkgver="$synaxis+synapse.$synapse.r$(git rev-list --count HEAD).g$(git rev-parse --short=10 HEAD)"
+          echo "pkgver $pkgver"
+          echo "PKGVER=$pkgver" >> "$GITHUB_ENV"
+
+      # makepkg refuses to run as root
+      - name: Build user with AUR access
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          useradd -m -s /bin/bash builder
+          install -d -m 700 -o builder -g builder /home/builder/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /home/builder/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org > /home/builder/.ssh/known_hosts 2>/dev/null
+          printf 'Host aur.archlinux.org\n  IdentityFile ~/.ssh/aur\n  User aur\n' > /home/builder/.ssh/config
+          chmod 600 /home/builder/.ssh/aur /home/builder/.ssh/config
+          chown -R builder: /home/builder/.ssh
+          cp -r "$GITHUB_WORKSPACE" /home/builder/synaxis
+          chown -R builder: /home/builder/synaxis
+
+      - name: Push to the AUR
+        run: |
+          set -euo pipefail
+          cat > /home/builder/sync.sh <<'EOF'
+          set -euxo pipefail
+          cd /home/builder
+          git clone ssh://aur@aur.archlinux.org/synaxis-git.git aur
+          synaxis/scripts-dev/synaxis-aur.sh synaxis-git aur "$PKGVER"
+          cd aur
+          git add -A
+          if git diff --cached --quiet; then
+            echo "synaxis-git is already up to date"
+            exit 0
+          fi
+          git -c user.name="Haven CI" -c user.email="havensoftware@zohomail.com" \
+            commit -q -m "Update to $PKGVER"
+          git push origin HEAD:master
+          EOF
+          su builder -c "PKGVER='$PKGVER' bash /home/builder/sync.sh"
