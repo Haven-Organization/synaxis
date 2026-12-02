@@ -1,0 +1,132 @@
+# Synaxis: when a release is published, update the synaxis and synaxis-bin
+# packages on the AUR.
+#
+# - synaxis: packaging/arch from main, which must already build the release
+#   (its pkgver is checked against the tag).
+# - synaxis-bin: packaging/arch-bin from main, with the version, the release
+#   package's pkgrel, its Python version and its checksum taken from the
+#   release's own files.
+#
+# Run it by hand with a tag to push the packages again, for example after the
+# release package was rebuilt. Needs the AUR_SSH_PRIVATE_KEY secret.
+name: Synaxis AUR release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag, for example synaxis-v0.1.0+synapse.1.166.0"
+        required: true
+        type: string
+
+concurrency:
+  group: synaxis-aur-release
+
+jobs:
+  update:
+    name: Update synaxis and synaxis-bin
+    if: startsWith(github.event.release.tag_name || github.event.inputs.tag, 'synaxis-v')
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # A full upgrade, not a partial `pacman -Sy`, so libraries stay consistent
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh github-cli
+
+      # The packaging files come from main: the tag itself may predate them.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check the release and fill in synaxis-bin
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          VERSION="${TAG#synaxis-v}"
+          if ! [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+synapse\.([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag $TAG is not synaxis-v<x.y.z>+synapse.<x.y.z>"; exit 1
+          fi
+          SYNAXIS="${BASH_REMATCH[1]}"; SYNAPSE="${BASH_REMATCH[2]}"
+
+          [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = false ] ||
+            { echo "::error::Release $TAG is not published"; exit 1; }
+          PKGVER=$(cd packaging/arch && source PKGBUILD && echo "$pkgver")
+          [ "$PKGVER" = "$VERSION" ] ||
+            { echo "::error::packaging/arch/PKGBUILD on main builds $PKGVER, not $VERSION"; exit 1; }
+
+          mkdir -p /tmp/release
+          gh release download "$TAG" -D /tmp/release -p 'SHA256SUMS' -p "synaxis-$VERSION-*-x86_64.pkg.tar.zst"
+          cd /tmp/release
+          sha256sum -c SHA256SUMS
+          FILE=$(ls "synaxis-$VERSION-"*-x86_64.pkg.tar.zst | grep -v -- '-debug-')
+          [ "$(echo "$FILE" | wc -l)" = 1 ] || { echo "::error::Expected one package, found: $FILE"; exit 1; }
+          RELPKGREL=${FILE#"synaxis-$VERSION-"}; RELPKGREL=${RELPKGREL%-x86_64.pkg.tar.zst}
+          SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
+          PYTHON=$(bsdtar -tf "$FILE" | grep -o -m1 '^usr/lib/python3\.[0-9]*/' | sed 's#usr/lib/python##; s#/##')
+          [ -n "$PYTHON" ] || { echo "::error::No Python version found in $FILE"; exit 1; }
+          echo "synaxis-bin: $SYNAXIS / $SYNAPSE, release pkgrel $RELPKGREL, Python $PYTHON, $SHA"
+
+          cd "$GITHUB_WORKSPACE/packaging/arch-bin"
+          sed -i \
+            -e "s/^_synaxisver=.*/_synaxisver=$SYNAXIS/" \
+            -e "s/^_synapsever=.*/_synapsever=$SYNAPSE/" \
+            -e "s/^_relpkgrel=.*/_relpkgrel=$RELPKGREL/" \
+            -e "s/^_python=.*/_python=$PYTHON/" \
+            -e "s/^pkgrel=.*/pkgrel=$RELPKGREL/" \
+            -e "s/^sha256sums=.*/sha256sums=('$SHA')/" \
+            PKGBUILD
+          git diff --stat
+
+      # makepkg refuses to run as root
+      - name: Build user with AUR access
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          useradd -m -s /bin/bash builder
+          install -d -m 700 -o builder -g builder /home/builder/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /home/builder/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org > /home/builder/.ssh/known_hosts 2>/dev/null
+          printf 'Host aur.archlinux.org\n  IdentityFile ~/.ssh/aur\n  User aur\n' > /home/builder/.ssh/config
+          chmod 600 /home/builder/.ssh/aur /home/builder/.ssh/config
+          chown -R builder: /home/builder/.ssh
+          cp -r "$GITHUB_WORKSPACE" /home/builder/synaxis
+          chown -R builder: /home/builder/synaxis
+
+      - name: Push to the AUR
+        run: |
+          set -euo pipefail
+          cat > /home/builder/sync.sh <<'EOF'
+          set -euxo pipefail
+          cd /home/builder
+          for pkg in synaxis synaxis-bin; do
+            git clone "ssh://aur@aur.archlinux.org/$pkg.git" "aur-$pkg"
+            synaxis/scripts-dev/synaxis-aur.sh "$pkg" "aur-$pkg"
+            if [ "$pkg" = synaxis-bin ]; then
+              # download the release package and check it against the PKGBUILD
+              (cd "aur-$pkg" && makepkg --verifysource)
+              rm -f "aur-$pkg"/*.pkg.tar.zst
+            fi
+            cd "aur-$pkg"
+            git add -A
+            if git diff --cached --quiet; then
+              echo "$pkg is already up to date"
+            else
+              ver=$(sed -n 's/^\tpkgver = //p; s/^\tpkgrel = /-/p' .SRCINFO | head -n2 | tr -d '\n')
+              git -c user.name="Haven CI" -c user.email="havensoftware@zohomail.com" \
+                commit -q -m "Update to $ver"
+              git push origin HEAD:master
+            fi
+            cd ..
+          done
+          EOF
+          su builder -c "bash /home/builder/sync.sh"

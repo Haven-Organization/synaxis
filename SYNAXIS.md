@@ -15,7 +15,8 @@ how those patches are tracked and how new upstream releases are merged.
 Files that exist only in Synaxis: `README.md`, `SYNAXIS.md`, `.synaxis/`,
 `scripts-dev/synaxis-sync-upstream.sh`, `scripts-dev/synaxis-aur.sh`,
 `packaging/`, `.github/workflows/synaxis-release.yml`,
-`.github/workflows/synaxis-aur-git.yml`, and a block at the end of `.gitignore`.
+`.github/workflows/synaxis-aur-git.yml`,
+`.github/workflows/synaxis-aur-release.yml`, and a block at the end of `.gitignore`.
 
 `.github/dependabot.yml` is deleted in Synaxis. Dependency updates arrive
 through upstream release merges, so the fork does not take separate Dependabot
@@ -57,13 +58,11 @@ A Synaxis version has our own number first and the upstream release after a
 4. The `Synaxis release` workflow builds the Arch package from the tag,
    creates a draft release with the notes, and attaches the package and
    `SHA256SUMS`. Review the draft on GitHub and publish it.
-5. Update `synaxis` and `synaxis-bin` on the AUR (Haven Software account).
-   For each: clone `ssh://aur@aur.archlinux.org/<package>.git`, run
-   `scripts-dev/synaxis-aur.sh <package> <clone>`, commit and push. Both
-   install the release tag, so push them after the release is published. For
-   `synaxis-bin`, first set `_relpkgrel` (the release package's pkgrel) and
-   `sha256sums` (from the release's `SHA256SUMS`) in
-   `packaging/arch-bin/PKGBUILD`.
+5. Publishing the release starts the `Synaxis AUR release` workflow, which
+   pushes `synaxis` and `synaxis-bin` to the AUR. It takes the packaging from
+   `main` (so step 1 must be on `main`), and fills in `synaxis-bin`'s version,
+   release pkgrel, Python version and checksum from the release's own files.
+   To push them again for an existing release, run it by hand with the tag.
 
 `synaxis-git` needs nothing: the `Synaxis AUR git` workflow pushes it with a
 new pkgver on every push to `main`, using the `AUR_SSH_PRIVATE_KEY` secret.
