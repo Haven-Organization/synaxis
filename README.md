@@ -276,6 +276,53 @@ keep working.
 
 ## Installing
 
+### Arch Linux
+
+Each [release](https://github.com/Haven-Organization/synaxis/releases) has an
+Arch Linux package, `synaxis-<version>-x86_64.pkg.tar.zst`. It uses the same
+paths, systemd units (`synapse.service`, `synapse-worker@.service`), `synapse`
+user and Python module as Arch's `matrix-synapse` package, and takes its place.
+
+**Switching from Arch's `matrix-synapse`:**
+
+1. Download the package and check it against `SHA256SUMS`.
+2. Install it, and answer yes when pacman asks to remove `matrix-synapse`:
+
+   ```sh
+   pacman -U synaxis-0.1.0+synapse.1.166.0-2-x86_64.pkg.tar.zst
+   ```
+
+3. If you edited `/etc/synapse/log_config.yaml`, pacman has saved your copy as
+   `log_config.yaml.pacsave` while removing `matrix-synapse`. Put it back:
+
+   ```sh
+   mv /etc/synapse/log_config.yaml.pacsave /etc/synapse/log_config.yaml
+   ```
+
+4. Restart: `systemctl restart synapse.service`, and your workers if you run
+   any.
+
+That is all: `homeserver.yaml`, the database (whatever it is called), media,
+signing keys and workers stay as they are. On first start Synaxis adds two
+tables for the per-user size limits, which stock Synapse ignores.
+
+- Switch to a Synaxis release based on the same Synapse version as your
+  `matrix-synapse` (shown after `+synapse.` in the version), or a newer one.
+  Going to a newer Synapse version runs its database migrations, as any Synapse
+  upgrade does.
+- `pacman -Syu` does not replace Synaxis with `matrix-synapse` again. Install
+  new Synaxis releases the same way.
+- **Going back** is the same in reverse: `pacman -U` Arch's `matrix-synapse`
+  package of the same Synapse version (it is in `/var/cache/pacman/pkg/`), answer
+  yes to removing `synaxis`, move `log_config.yaml.pacsave` back if you
+  edited that file, and restart. If you added
+  `additional_server_names`, retire those names first (see
+  [Compatibility and migration](#compatibility-and-migration)).
+
+To build the package yourself, see `packaging/arch/`.
+
+### From source
+
 Build and install Synaxis the same way as Synapse from source; see the
 [upstream installation guide](https://element-hq.github.io/synapse/latest/setup/installation.html).
 The Python package name (`matrix-synapse`), module name (`synapse`) and
