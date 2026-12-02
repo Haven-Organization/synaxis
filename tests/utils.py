@@ -137,9 +137,9 @@ def default_config(
 def default_config(*, server_name: str, parse: Literal[True]) -> HomeServerConfig: ...
 
 
-# SynACK: see `default_config`.
-SYNACK_TEST_ADDITIONAL_NAME = (
-    "second.test" if os.environ.get("SYNACK_TEST_ADDITIONAL_NAME") else None
+# Synaxis: see `default_config`.
+SYNAXIS_TEST_ADDITIONAL_NAME = (
+    "second.test" if os.environ.get("SYNAXIS_TEST_ADDITIONAL_NAME") else None
 )
 
 
@@ -227,16 +227,16 @@ def default_config(
         "listeners": [{"port": 0, "type": "http"}],
     }
 
-    # SynACK: with SYNACK_TEST_ADDITIONAL_NAME=1, every test homeserver also serves
+    # Synaxis: with SYNAXIS_TEST_ADDITIONAL_NAME=1, every test homeserver also serves
     # an additional server name, and `HomeserverTestCase.register_user` creates
     # users on it, to run the test suite against non-primary names
     # (MULTI_DOMAIN.md, phase 4).
-    if SYNACK_TEST_ADDITIONAL_NAME:
+    if SYNAXIS_TEST_ADDITIONAL_NAME:
         # The self-check would make real DNS lookups once a test advances the clock
         config_dict["additional_server_names_self_check"] = False
         config_dict["additional_server_names"] = [
             {
-                "server_name": SYNACK_TEST_ADDITIONAL_NAME,
+                "server_name": SYNAXIS_TEST_ADDITIONAL_NAME,
                 "signing_key": "ed25519 a_2nd BgNTXUAhiq7q+qaTrWBIA1zHPj16/ED58/KCzdph4U4",
             }
         ]

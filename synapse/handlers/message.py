@@ -1529,7 +1529,7 @@ class EventCreationHandler:
 
     @measure_func("handle_new_client_event")
     async def _check_sender_server_acl(self, event: EventBase) -> None:
-        """SynACK: refuse a local event whose sender's server name the room's
+        """Synaxis: refuse a local event whose sender's server name the room's
         server ACL denies (MULTI_DOMAIN.md).
 
         With several server names, a room's ACL may deny one of ours and not the

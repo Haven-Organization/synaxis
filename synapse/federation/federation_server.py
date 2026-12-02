@@ -117,10 +117,10 @@ received_edus_counter = Counter(
     "synapse_federation_server_received_edus", "", labelnames=[SERVER_NAME_LABEL]
 )
 
-# SynACK: copies of PDUs/EDUs addressed to another of our server names, which
+# Synaxis: copies of PDUs/EDUs addressed to another of our server names, which
 # were acknowledged without being handled again (MULTI_DOMAIN.md)
 duplicate_copies_counter = Counter(
-    "synack_federation_server_duplicate_copies",
+    "synaxis_federation_server_duplicate_copies",
     "Received PDUs and EDUs skipped as copies of ones already handled",
     labelnames=["type", SERVER_NAME_LABEL],
 )
@@ -177,7 +177,7 @@ class FederationServer(FederationBase):
         # origins that we are currently processing a transaction from.
         # a dict from (origin, destination) to txn id.
         #
-        # SynACK: keyed by destination too. A remote sends separately to each of
+        # Synaxis: keyed by destination too. A remote sends separately to each of
         # our server names that is in a room, usually at the same moment, and
         # those transactions must not be refused as concurrent (MULTI_DOMAIN.md).
         self._active_transactions: dict[tuple[str, str], str] = {}
@@ -195,7 +195,7 @@ class FederationServer(FederationBase):
 
         self.transaction_actions = TransactionActions(self.store, hs.hostname)
 
-        # SynACK: the copies of an event or EDU that a remote sends to each of our
+        # Synaxis: the copies of an event or EDU that a remote sends to each of our
         # server names in a room are handled once (see `_is_duplicate_pdu` and
         # `_is_duplicate_edu`). Only with additional names configured, so a
         # single-name server behaves exactly like stock Synapse.
@@ -203,7 +203,7 @@ class FederationServer(FederationBase):
         # Event IDs being handled right now, or handled recently.
         self._pdus_in_flight: set[str] = set()
         self._recent_pdus: ExpiringCache[str, bool] = ExpiringCache(
-            cache_name="synack_recent_received_pdus",
+            cache_name="synaxis_recent_received_pdus",
             server_name=self.server_name,
             hs=hs,
             clock=hs.get_clock(),
@@ -215,7 +215,7 @@ class FederationServer(FederationBase):
         # copy held up for longer by the sender's backoff is handled again, as
         # every EDU type tolerates.
         self._recent_edus: ExpiringCache[tuple[str, str, str], bool] = ExpiringCache(
-            cache_name="synack_recent_received_edus",
+            cache_name="synaxis_recent_received_edus",
             server_name=self.server_name,
             hs=hs,
             clock=hs.get_clock(),
@@ -664,7 +664,7 @@ class FederationServer(FederationBase):
 
             edu = Edu(
                 origin=origin,
-                # SynACK: the name of ours the transaction was sent to
+                # Synaxis: the name of ours the transaction was sent to
                 destination=transaction.destination,
                 edu_type=edu_dict["edu_type"],
                 # Make a deep-copy as we mutate the content down below
@@ -1315,7 +1315,7 @@ class FederationServer(FederationBase):
                     f"Cannot authorise membership event for {authorising_server}. We can only authorise requests from our own homeserver",
                 )
 
-            # SynACK: co-signed by the authorising user's server name, which is
+            # Synaxis: co-signed by the authorising user's server name, which is
             # the signature remote servers look for (MULTI_DOMAIN.md).
             event.signatures.update(
                 compute_event_signature(
@@ -1482,7 +1482,7 @@ class FederationServer(FederationBase):
         ).get_dict()
 
     def _is_duplicate_pdu(self, event_id: str) -> bool:
-        """SynACK: whether this event is a copy of one already received.
+        """Synaxis: whether this event is a copy of one already received.
 
         A remote sends every event of a room separately to each of our server
         names in it, in different transactions, usually at the same moment but
@@ -1494,7 +1494,7 @@ class FederationServer(FederationBase):
         return event_id in self._pdus_in_flight or event_id in self._recent_pdus
 
     def _is_duplicate_edu(self, origin: str, edu_dict: JsonDict) -> bool:
-        """SynACK: whether this EDU is a copy of one received moments ago.
+        """Synaxis: whether this EDU is a copy of one received moments ago.
 
         To-device messages are never duplicated (a remote addresses each to the
         recipient's own server name), so they are always handled.

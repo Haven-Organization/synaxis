@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: per-user overrides of the remote media download size."""
+"""Synaxis: per-user overrides of the remote media download size."""
 
 from unittest.mock import AsyncMock
 

@@ -1177,7 +1177,7 @@ class RoomCreationHandler:
                     "Please note this expects a local part — 'wombat', not '#wombat:example.com'.",
                 )
 
-            # SynACK: on the creator's server name
+            # Synaxis: on the creator's server name
             room_alias = RoomAlias(config["room_alias_name"], requester.user.domain)
             mapping = await self.store.get_association_from_room_alias(room_alias)
 
@@ -1978,7 +1978,7 @@ class RoomCreationHandler:
             A random room ID of the form "!opaque_id:domain".
         """
         random_string = stringutils.random_string(18)
-        # SynACK: the room ID carries the creator's server name, as event auth
+        # Synaxis: the room ID carries the creator's server name, as event auth
         # requires for room versions with domains in room IDs.
         if server_name is None or not self.hs.is_mine_server_name(server_name):
             server_name = self.hs.hostname

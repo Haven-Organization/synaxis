@@ -1,6 +1,6 @@
-# SynACK
+# Synaxis
 
-SynACK is a fork of [Synapse](https://github.com/element-hq/synapse), the
+Synaxis is a fork of [Synapse](https://github.com/element-hq/synapse), the
 Matrix homeserver, with a small set of meaningful, opinionated changes.
 
 It tracks upstream Synapse releases and is currently based on
@@ -14,7 +14,7 @@ applies as is. The original Synapse README is kept in
 ### 1. HTTP Range requests for media
 
 Stock Synapse always sends the whole file, so seeking in audio and video does
-not work in Chromium-based clients such as Element Desktop. SynACK answers
+not work in Chromium-based clients such as Element Desktop. Synaxis answers
 `Range` requests on media downloads with `206 Partial Content`
 (`416 Range Not Satisfiable` for an out-of-bounds range) and advertises
 `Accept-Ranges: bytes`.
@@ -33,7 +33,7 @@ stock Synapse fetches it from the origin server with the deprecated
 unauthenticated media protocol. Many servers, including matrix.org, no longer
 serve that protocol, so those requests fail with a 404.
 
-SynACK fetches over the authenticated federation media endpoint first and
+Synaxis fetches over the authenticated federation media endpoint first and
 falls back to the old protocol only if the origin does not support the new
 one. What the client receives is unchanged. This matters mostly for servers
 that set `enable_authenticated_media: false` to keep older clients working.
@@ -41,7 +41,7 @@ that set `enable_authenticated_media: false` to keep older clients working.
 ### 3. Optional fallback for remote media through another homeserver
 
 Some origin servers refuse media requests from particular homeservers, for
-example behind a WAF that blocks their address range. SynACK can retry a
+example behind a WAF that blocks their address range. Synaxis can retry a
 failed remote media fetch through the client-server API of another homeserver
 where you have an account. It is off unless configured:
 
@@ -100,7 +100,7 @@ own limit (nginx `client_max_body_size`), which must also allow the size.
 ### 5. Per-user download size limits
 
 Synapse refuses to fetch remote media larger than `max_upload_size` from other
-servers. SynACK lets admins give individual users a different limit, larger or
+servers. Synaxis lets admins give individual users a different limit, larger or
 smaller, with an admin API that works the same way as the upload one:
 
 ```sh
@@ -136,27 +136,27 @@ max_download_size_override_limit: 4G
 
 ## Installing
 
-Build and install SynACK the same way as Synapse from source; see the
+Build and install Synaxis the same way as Synapse from source; see the
 [upstream installation guide](https://element-hq.github.io/synapse/latest/setup/installation.html).
 The Python package name (`matrix-synapse`), module name (`synapse`) and
-configuration format are unchanged, so SynACK is a drop-in replacement for the
+configuration format are unchanged, so Synaxis is a drop-in replacement for the
 Synapse release it is based on.
 
 ## Maintaining the fork
 
 How the changes are tracked and how upstream releases are merged is described
-in [SYNACK.md](SYNACK.md).
+in [SYNAXIS.md](SYNAXIS.md).
 
 ## License
 
-SynACK is licensed only under the
+Synaxis is licensed only under the
 [GNU Affero General Public License v3.0 or later](LICENSE-AGPL-3.0).
 
 Upstream Synapse is also offered by Element under a separate commercial
-license. That option does not exist for SynACK: the commercial license file and
+license. That option does not exist for Synaxis: the commercial license file and
 the license metadata that referred to it have been removed, and the dual
 licensing described in [README.rst](README.rst) applies to Element's Synapse,
 not to this fork.
 
-Synapse is developed by Element and the Matrix.org Foundation. SynACK is not
+Synapse is developed by Element and the Matrix.org Foundation. Synaxis is not
 affiliated with or endorsed by either.

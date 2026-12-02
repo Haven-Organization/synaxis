@@ -118,7 +118,7 @@ class DeactivateAccountHandler:
 
         # Cancel the user's delayed events (MSC4140). Do this first, so that none
         # of them get sent while the rest of the deactivation is in progress.
-        # SynACK: the key delayed events are stored under (full user ID for users
+        # Synaxis: the key delayed events are stored under (full user ID for users
         # of an additional server name)
         await self._delayed_events_handler.cancel_all_for_user(
             localpart_key(UserID.from_string(user_id), self.hs.hostname)

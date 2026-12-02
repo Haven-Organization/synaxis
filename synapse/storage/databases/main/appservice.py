@@ -86,7 +86,7 @@ class ApplicationServiceWorkerStore(RoomMemberWorkerStore):
         for service in self.services_cache:
             if not hs.is_mine_server_name(service.sender.domain):
                 raise ConfigError(
-                    f"Application service {service.id}: synack_server_name "
+                    f"Application service {service.id}: synaxis_server_name "
                     f"{service.sender.domain} is not one of this homeserver's names"
                 )
         self.exclusive_user_regex = _make_exclusive_regex(self.services_cache)

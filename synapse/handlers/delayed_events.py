@@ -255,7 +255,7 @@ class DelayedEventsHandler:
             self._schedule_next_at_or_none(next_send_ts)
 
     def _localpart_key(self, user: UserID) -> str:
-        """SynACK: the owner key stored in `delayed_events.user_localpart`."""
+        """Synaxis: the owner key stored in `delayed_events.user_localpart`."""
         return localpart_key(user, self._config.server.server_name)
 
     async def cancel_all_for_user(self, user_localpart: str) -> None:
@@ -419,7 +419,7 @@ class DelayedEventsHandler:
         event: DelayedEventDetails,
         txn_id: str | None = None,
     ) -> None:
-        # SynACK: users of an additional server name are stored under their full
+        # Synaxis: users of an additional server name are stored under their full
         # user ID, the primary's by localpart as in stock (MULTI_DOMAIN.md).
         user_id = user_id_from_localpart_key(
             event.user_localpart, self._config.server.server_name

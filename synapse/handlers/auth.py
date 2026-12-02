@@ -1298,7 +1298,7 @@ class AuthHandler:
     ) -> str:
         """The full user ID for a username given at login.
 
-        SynACK (MULTI_DOMAIN.md): the same localpart may exist on several of our
+        Synaxis (MULTI_DOMAIN.md): the same localpart may exist on several of our
         server names. A bare localpart means the account on `server_name` (the
         name of the host the client logs in through) if there is one, otherwise
         the only one of our names that has it, otherwise `server_name` (or the

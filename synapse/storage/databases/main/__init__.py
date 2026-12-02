@@ -415,7 +415,7 @@ def check_database_before_upgrade(
         return
 
     user_domain = get_domain_from_id(rows[0][0])
-    # SynACK: a user of any configured server name is native (MULTI_DOMAIN.md).
+    # Synaxis: a user of any configured server name is native (MULTI_DOMAIN.md).
     if user_domain in config.multi_domain.server_names:
         return
 

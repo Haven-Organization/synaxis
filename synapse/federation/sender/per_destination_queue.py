@@ -777,7 +777,7 @@ class PerDestinationQueue:
                 )
 
     def _origin_for_user(self, user_id: str) -> str:
-        """SynACK: the origin for an EDU about `user_id`: its server name if that
+        """Synaxis: the origin for an EDU about `user_id`: its server name if that
         is one of ours, otherwise the primary (MULTI_DOMAIN.md). Remote servers
         reject EDUs whose origin is not the domain of the user concerned."""
         try:
@@ -791,7 +791,7 @@ class PerDestinationQueue:
         )
 
     def _split_receipts_by_origin(self, content: JsonDict) -> dict[str, JsonDict]:
-        """SynACK: split a receipt EDU's content into one per origin."""
+        """Synaxis: split a receipt EDU's content into one per origin."""
         split: dict[str, JsonDict] = {}
         for room_id, receipt_types in content.items():
             for receipt_type, users in receipt_types.items():
@@ -837,7 +837,7 @@ class PerDestinationQueue:
         )
         edus = [
             Edu(
-                # SynACK: device list and signing key updates name their user
+                # Synaxis: device list and signing key updates name their user
                 origin=self._origin_for_user(content.get("user_id", "")),
                 destination=self._destination,
                 edu_type=edu_type,
@@ -865,7 +865,7 @@ class PerDestinationQueue:
 
         edus = [
             Edu(
-                # SynACK: sent as the sender's server name
+                # Synaxis: sent as the sender's server name
                 origin=self._origin_for_user(content.get("sender", "")),
                 destination=self._destination,
                 edu_type=EduTypes.DIRECT_TO_DEVICE,
@@ -989,7 +989,7 @@ class PerDestinationQueue:
                     format_user_presence_state(presence, self._clock.time_msec())
                 )
 
-            # SynACK: one presence EDU per origin (the users' server names)
+            # Synaxis: one presence EDU per origin (the users' server names)
             presence_by_origin: dict[str, list[JsonDict]] = {}
             for state in presence_to_add:
                 presence_by_origin.setdefault(

@@ -139,7 +139,7 @@ class EmailPasswordRequestTokenRestServlet(RestServlet):
             body.email,
             body.client_secret,
             body.send_attempt,
-            # SynACK: from the server name of the account the email belongs to
+            # Synaxis: from the server name of the account the email belongs to
             functools.partial(
                 self.mailer.send_password_reset_mail,
                 server_name=get_domain_from_id(existing_user_id),
@@ -403,7 +403,7 @@ class EmailThreepidRequestTokenRestServlet(RestServlet):
             body.email,
             body.client_secret,
             body.send_attempt,
-            # SynACK: from the server name of the host the request was sent to
+            # Synaxis: from the server name of the host the request was sent to
             functools.partial(
                 self.mailer.send_add_threepid_mail,
                 server_name=self.hs.get_server_name_for_request(request),

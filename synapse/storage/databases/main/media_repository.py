@@ -397,7 +397,7 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         """
 
         if keep_profiles:
-            # SynACK: media is referenced as mxc://<name>/<id> under any of our
+            # Synaxis: media is referenced as mxc://<name>/<id> under any of our
             # server names (each user's uploads carry their own), so it is kept
             # if referenced under any of them.
             for server_name in sorted(self.hs.hostnames):

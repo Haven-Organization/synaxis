@@ -133,12 +133,12 @@ def _load_appservice(
     localpart = as_info["sender_localpart"]
     if urlparse.quote(localpart) != localpart:
         raise ValueError("sender_localpart needs characters which are not URL encoded.")
-    # SynACK: a registration may put its sender and users on another of our
+    # Synaxis: a registration may put its sender and users on another of our
     # server names than the primary (MULTI_DOMAIN.md).
-    server_name = as_info.get("synack_server_name", hostname)
+    server_name = as_info.get("synaxis_server_name", hostname)
     if not isinstance(server_name, str):
         raise KeyError(
-            "Optional string field: 'synack_server_name' (%s)" % (config_filename,)
+            "Optional string field: 'synaxis_server_name' (%s)" % (config_filename,)
         )
     user_id = UserID(localpart, server_name)
 

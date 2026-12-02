@@ -319,7 +319,7 @@ class HomeServer(metaclass=abc.ABCMeta):
         "profile",
         "room_forgetter",
         "stats",
-        "multi_domain",  # SynACK: logs the names served and starts the self-check
+        "multi_domain",  # Synaxis: logs the names served and starts the self-check
     ]
 
     @property
@@ -351,7 +351,7 @@ class HomeServer(metaclass=abc.ABCMeta):
         self.hostname = hostname
         # the key we use to sign events and requests
         self.signing_key = config.key.signing_key[0]
-        # SynACK: every server name this deployment is the homeserver for.
+        # Synaxis: every server name this deployment is the homeserver for.
         # `hostname` is the primary one (see MULTI_DOMAIN.md).
         self.hostnames: frozenset[str] = config.multi_domain.server_names
         self.config = config
@@ -712,7 +712,7 @@ class HomeServer(metaclass=abc.ABCMeta):
     def get_server_name_for_request(
         self, request: "IRequest", strict: bool = False
     ) -> str:
-        """SynACK: which of our server names an HTTP request is addressed to.
+        """Synaxis: which of our server names an HTTP request is addressed to.
 
         Decided by the host the request was sent to (`additional_server_names`
         `hosts`). Unknown hosts address the primary name, as in stock Synapse.
@@ -747,7 +747,7 @@ class HomeServer(metaclass=abc.ABCMeta):
         return server_name
 
     def get_signing_key(self, server_name: str) -> "SigningKey":
-        """SynACK: the key to sign events and requests as `server_name`.
+        """Synaxis: the key to sign events and requests as `server_name`.
 
         Raises:
             KeyError: `server_name` is not one of our names.

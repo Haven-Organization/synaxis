@@ -214,7 +214,7 @@ class PurgeEventsStore(StateGroupWorkerStore, CacheInvalidationWorkerStore):
         should_delete_expr = "state_events.state_key IS NULL"
         should_delete_params: tuple[Any, ...] = ()
         if not delete_local_events:
-            # SynACK: local means any of our server names; matching only the
+            # Synaxis: local means any of our server names; matching only the
             # primary would delete the events of users on the others.
             not_local_clause, local_patterns = user_is_local_sql(
                 self.hs, "sender", negate=True

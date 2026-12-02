@@ -81,7 +81,7 @@ class EventBuilder:
         _clock
         _hostname: The hostname of the server creating the event
         _signing_key: The signing key to use to sign the event as the server
-        _hostnames: SynACK: every server name of this homeserver
+        _hostnames: Synaxis: every server name of this homeserver
     """
 
     _state: StateHandler
@@ -351,7 +351,7 @@ class EventBuilder:
             internal_metadata_dict=self.internal_metadata.get_dict(),
         )
 
-        # SynACK: a restricted-room join authorised by a user of another of our
+        # Synaxis: a restricted-room join authorised by a user of another of our
         # server names also needs that name's signature (MULTI_DOMAIN.md).
         authorising_user = event.content.get(EventContentFields.AUTHORISING_USER)
         if (
@@ -398,7 +398,7 @@ class EventBuilderFactory:
         Returns:
             EventBuilder
         """
-        # SynACK: an event is created and signed by its sender's server name.
+        # Synaxis: an event is created and signed by its sender's server name.
         # Events with a sender that is not one of ours (e.g. membership templates
         # for remote users) keep stock behaviour and use the primary name.
         hostname = get_domain_from_id(key_values["sender"])

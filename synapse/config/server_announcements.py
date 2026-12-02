@@ -361,7 +361,7 @@ class ServerAnnouncementsConfig(Config):
                         "Must be a valid Matrix user ID", user_config_path
                     )
                 if UserID.from_string(user_id).domain != server_name:
-                    # SynACK: with several server names, only users of the primary
+                    # Synaxis: with several server names, only users of the primary
                     # (the name that creates the rooms) can join them.
                     raise ConfigError(
                         f"Must be a user of {server_name}: server announcement "
@@ -392,7 +392,7 @@ class ServerAnnouncementsConfig(Config):
                     raise ConfigError(
                         "Must be a valid Matrix user ID", user_config_path
                     )
-                # SynACK: readers on any of our server names can be excluded
+                # Synaxis: readers on any of our server names can be excluded
                 multi_domain = getattr(self.root, "multi_domain", None)
                 local_names = (
                     multi_domain.server_names

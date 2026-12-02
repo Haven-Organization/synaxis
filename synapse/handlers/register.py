@@ -166,7 +166,7 @@ class RegistrationHandler:
     ) -> None:
         """
         Args:
-            server_name: SynACK: which of our server names the user would be on.
+            server_name: Synaxis: which of our server names the user would be on.
                 Defaults to the primary.
         """
         if types.contains_invalid_mxid_characters(localpart):
@@ -276,7 +276,7 @@ class RegistrationHandler:
             auth_provider_id: The SSO IdP the user used, if any.
             approved: True if the new user should be considered already
                 approved by an administrator.
-            server_name: SynACK: which of our server names to register the user on.
+            server_name: Synaxis: which of our server names to register the user on.
                 Defaults to the primary.
         Returns:
             The registered user_id.
@@ -484,7 +484,7 @@ class RegistrationHandler:
             try:
                 room_alias = RoomAlias.from_string(r)
 
-                # SynACK: an alias on any of our names is local
+                # Synaxis: an alias on any of our names is local
                 if not self.hs.is_mine(room_alias):
                     # If the alias is remote, try to join the room. This might fail
                     # because the room might be invite only, but we don't have any local
@@ -676,7 +676,7 @@ class RegistrationHandler:
         service = self.store.get_app_service_by_token(as_token)
         if not service:
             raise InvalidClientTokenError()
-        # SynACK: an application service's users are on its sender's server name,
+        # Synaxis: an application service's users are on its sender's server name,
         # if that is one of ours (stock: always the primary).
         server_name = service.sender.domain
         if not self.hs.is_mine_server_name(server_name):

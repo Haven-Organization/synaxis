@@ -107,7 +107,7 @@ class EventValidator:
 
         elif event.type == EventTypes.ServerACL:
             server_acl_evaluator = server_acl_evaluator_from_event(event)
-            # SynACK: an ACL may not deny the server name of its own sender. Other
+            # Synaxis: an ACL may not deny the server name of its own sender. Other
             # names of ours may be denied, like any other server.
             if not server_acl_evaluator.server_matches_acl_event(
                 parse_server_name(get_domain_from_id(event.sender))[0]

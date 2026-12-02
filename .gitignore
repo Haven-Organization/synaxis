@@ -80,7 +80,7 @@ book/
 # Don't include users' poetry configs
 /poetry.toml
 
-# SynACK: deployment files that can hold credentials or private data.
+# Synaxis: deployment files that can hold credentials or private data.
 # Upstream only ignores these at the repository root; ignore them anywhere.
 .env
 .env.*

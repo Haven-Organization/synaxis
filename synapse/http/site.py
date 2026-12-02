@@ -109,7 +109,7 @@ class SynapseRequest(Request):
         # The requester, if authenticated. For federation requests this is the
         # server name, for client requests this is the Requester object.
         self._requester: Requester | str | None = None
-        # SynACK: for an authenticated federation request, which of our server
+        # Synaxis: for an authenticated federation request, which of our server
         # names it was signed for (see MULTI_DOMAIN.md).
         self.federation_destination: str | None = None
 

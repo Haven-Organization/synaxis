@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: checks that every configured server name is reachable as itself.
+"""Synaxis: checks that every configured server name is reachable as itself.
 
 An additional server name only works if requests for it reach us with a
 `Host` header that addresses it (see MULTI_DOMAIN.md). A reverse proxy that
@@ -63,7 +63,7 @@ def as_local_name_in_room(
     argument: str = "room_id",
     room_id_of: Callable[[Any], str] = lambda value: value,
 ) -> Any:
-    """SynACK: make the federation requests of a room-scoped method as one of our
+    """Synaxis: make the federation requests of a room-scoped method as one of our
     server names that is joined to the room.
 
     Remote servers answer requests about a room (history, state, missing events)
@@ -99,7 +99,7 @@ def as_local_name_in_room(
 def as_server_name_of(
     argument: str, user_id_of: Callable[[Any], str] = lambda value: value
 ) -> Callable[[F], F]:
-    """SynACK: make the federation requests of a method as the server name of a
+    """Synaxis: make the federation requests of a method as the server name of a
     user, e.g. the user joining a room or the sender of an event.
 
     `argument` names the method's argument to take the user from, and
@@ -129,7 +129,7 @@ def as_server_name_of(
 def as_local_name_sharing_room_with(
     argument: str, user_ids_of: Callable[[Any], Any] = lambda value: [value]
 ) -> Callable[[F], F]:
-    """SynACK: make the federation requests of a method about some (remote) users
+    """Synaxis: make the federation requests of a method about some (remote) users
     as one of our server names that shares a room with them.
 
     Remote servers may answer profile queries only for servers sharing a room with
@@ -162,7 +162,7 @@ def as_local_name_sharing_room_with(
     return decorator
 
 
-# SynACK: per-account tables whose rows `retire_server_name(delete_accounts=True)`
+# Synaxis: per-account tables whose rows `retire_server_name(delete_accounts=True)`
 # deletes for the retired users, as (table, column holding the full user ID).
 # Events, media, receipts and similar history stay, as for any departed user.
 RETIRE_ACCOUNT_TABLES: tuple[tuple[str, str], ...] = (
@@ -345,7 +345,7 @@ class MultiDomainHandler:
             return users, joined, pending
 
         users, joined, pending = await store.db_pool.runInteraction(
-            "synack_retire_survey", _survey_txn
+            "synaxis_retire_survey", _survey_txn
         )
         result: JsonDict = {
             "server_name": server_name,
@@ -405,7 +405,7 @@ class MultiDomainHandler:
                 return counts
 
             result["deleted_rows"] = await store.db_pool.runInteraction(
-                "synack_retire_delete_accounts", _delete_txn
+                "synaxis_retire_delete_accounts", _delete_txn
             )
             logger.warning(
                 "Retired server name %s: deleted the accounts of %d users",

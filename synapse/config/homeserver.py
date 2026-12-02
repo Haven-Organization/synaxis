@@ -98,7 +98,7 @@ class HomeServerConfig(RootConfig):
         ApiConfig,
         AppServiceConfig,
         KeyConfig,
-        # SynACK: after ServerConfig and KeyConfig, whose values it reads
+        # Synaxis: after ServerConfig and KeyConfig, whose values it reads
         MultiDomainConfig,
         SAML2Config,
         OIDCConfig,

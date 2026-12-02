@@ -2779,7 +2779,7 @@ def user_is_local_like_pattern(hs: "HomeServer") -> str:
 def user_is_local_sql(
     hs: "HomeServer", column: str, negate: bool = False
 ) -> tuple[str, list[str]]:
-    """SynACK: an SQL condition matching (or with `negate`, not matching) the user
+    """Synaxis: an SQL condition matching (or with `negate`, not matching) the user
     IDs of local users in `column`, on any of our server names, and its args.
 
     With a single server name this is `<column> LIKE ?`, as `user_is_local_like_pattern`

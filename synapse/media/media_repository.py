@@ -262,7 +262,7 @@ class MediaRepository:
             time_now_ms=now,
             user_id=auth_user,
         )
-        # SynACK: the URI carries the uploader's own server name.
+        # Synaxis: the URI carries the uploader's own server name.
         return f"mxc://{auth_user.domain}/{media_id}", now + self.unused_expiration_time
 
     @trace
@@ -448,14 +448,14 @@ class MediaRepository:
         except Exception as e:
             logger.info("Failed to generate thumbnails: %s", e)
 
-        # SynACK: the URI carries the uploader's own server name. The media is
+        # Synaxis: the URI carries the uploader's own server name. The media is
         # stored once and resolves under any of our names (MULTI_DOMAIN.md).
         return MXCUri(auth_user.domain, media_id)
 
     async def get_optional_requester_user_id(
         self, request: SynapseRequest
     ) -> str | None:
-        """SynACK: the user behind a request to an unauthenticated media endpoint.
+        """Synaxis: the user behind a request to an unauthenticated media endpoint.
 
         Returns None when the request carries no access token or an invalid one,
         since these endpoints don't require one.
@@ -645,7 +645,7 @@ class MediaRepository:
                 request
             bypass_quarantine: whether to bypass quarantine checks
             user_id: the requesting user, if authenticated. Decides the largest
-                file fetched from the remote server (SynACK).
+                file fetched from the remote server (Synaxis).
 
         Returns:
             Resolves once a response has successfully been written to request
@@ -732,7 +732,7 @@ class MediaRepository:
             allow_authenticated: whether media marked as authenticated may be served to this
                 request
             user_id: the requesting user, if authenticated. Decides the largest
-                file fetched from the remote server (SynACK).
+                file fetched from the remote server (Synaxis).
 
         Returns:
             The media info of the file
@@ -1868,7 +1868,7 @@ class MediaRepository:
             thumbnail_dir = self.filepaths.local_media_thumbnail_dir(media_id)
             shutil.rmtree(thumbnail_dir, ignore_errors=True)
 
-            # SynACK: under any of our server names
+            # Synaxis: under any of our server names
             for server_name in self.hs.hostnames:
                 await self.store.delete_remote_media(server_name, media_id)
 

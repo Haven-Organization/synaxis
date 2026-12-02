@@ -362,7 +362,7 @@ class RegistrationWorkerStore(StatsStore, CacheInvalidationWorkerStore):
                 "INSERT INTO profiles(full_user_id, user_id, displayname) VALUES (?,?,?)",
                 (
                     user_id,
-                    # SynACK: full user ID for users of an additional name
+                    # Synaxis: full user ID for users of an additional name
                     localpart_key(user_id_obj, self.hs.hostname),
                     create_profile_with_displayname,
                 ),

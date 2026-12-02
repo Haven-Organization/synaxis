@@ -139,7 +139,7 @@ class EventAuthHandler:
         Args:
             room_id: The room ID under search.
             current_state_ids: The current state of the room.
-            prefer_server_name: SynACK: pick a user of this server name if there is
+            prefer_server_name: Synaxis: pick a user of this server name if there is
                 one, so that the join needs that name's signature only.
 
         Returns:
@@ -178,7 +178,7 @@ class EventAuthHandler:
         return await self._store.is_host_joined(room_id, host)
 
     async def is_local_host_in_room(self, room_id: str) -> bool:
-        """SynACK: whether any of our server names is joined to the room."""
+        """Synaxis: whether any of our server names is joined to the room."""
         for host in self._hostnames:
             if await self.is_host_in_room(room_id, host):
                 return True

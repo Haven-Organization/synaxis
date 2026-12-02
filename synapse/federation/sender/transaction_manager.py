@@ -95,7 +95,7 @@ class TransactionManager:
             pdus: In-order list of PDUs to send
             edus: List of EDUs to send
 
-        SynACK: a transaction has a single origin, and remote servers reject EDUs
+        Synaxis: a transaction has a single origin, and remote servers reject EDUs
         whose origin is not the domain of the user they concern. So the PDUs and
         EDUs are sent as one transaction per origin (which of our server names
         they belong to), one after another; with a single origin, as one
@@ -116,7 +116,7 @@ class TransactionManager:
     def _split_by_origin(
         self, pdus: list[EventBase], edus: list[Edu]
     ) -> list[tuple[str, list[EventBase], list[Edu]]]:
-        """SynACK: split a batch into per-origin transactions (see above)."""
+        """Synaxis: split a batch into per-origin transactions (see above)."""
         if len(self._hostnames) == 1:
             return [(self.server_name, pdus, edus)]
 

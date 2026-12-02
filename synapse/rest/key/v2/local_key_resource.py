@@ -75,7 +75,7 @@ class LocalKey(RestServlet):
         self.hs = hs
         self.config = hs.config
         self.clock = hs.get_clock()
-        # SynACK: one body per server name, served by the host the request was
+        # Synaxis: one body per server name, served by the host the request was
         # sent to.
         self.response_bodies: dict[str, JsonDict] = {}
         self.update_response_body(self.clock.time_msec())

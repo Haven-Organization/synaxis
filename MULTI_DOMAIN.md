@@ -1,13 +1,13 @@
-# Multi-domain SynACK (design, branch `multi-domain`)
+# Multi-domain Synaxis (design, branch `multi-domain`)
 
 Status: phases 0 to 3 implemented and tested locally, including against a
-stock server (see "Phases"); phase 4 (hardening) and the live test remain. Based on SynACK `a35b7236a8` (Synapse
+stock server (see "Phases"); phase 4 (hardening) and the live test remain. Based on Synaxis `a35b7236a8` (Synapse
 v1.166.0). Not deployed anywhere; the first live test will use new test
 subdomains, never a production server.
 
 ## Goal
 
-One SynACK deployment (one database, one media store, the usual workers) is
+One Synaxis deployment (one database, one media store, the usual workers) is
 the homeserver for several Matrix server names at once, for example
 `example.org` and `example.com`:
 
@@ -235,7 +235,7 @@ these rules so the call sites stay one-line changes.
   URL).
 - Application services are supported on every name. A registration file may
   name the server name its `sender_localpart` and its users belong to (a new,
-  optional SynACK key); without it, the primary is used, as in stock Synapse.
+  optional Synaxis key); without it, the primary is used, as in stock Synapse.
 - MAS delegated auth stays primary-only: its API identifies users by localpart
   alone, so serving two names needs changes on the MAS side. Our deployment does
   not use MAS.
@@ -397,7 +397,7 @@ line references at `a35b7236a8`) is kept outside the repository in
 - Login with a bare username finds the name that has the account (it is
   unique), so the host does not matter; `home_server` and `well_known` in
   register and login responses describe the user's own name.
-- Application services: the optional registration key `synack_server_name`
+- Application services: the optional registration key `synaxis_server_name`
   puts the sender and its users on another of our names; a name that is not
   ours is a startup error. A sender on a foreign domain keeps stock behaviour
   (users on the primary).
@@ -542,13 +542,13 @@ produce no errors.
 
 ### Phase 4: the test suite with users on an additional name
 
-`SYNACK_TEST_ADDITIONAL_NAME=1` makes every test homeserver also serve
+`SYNAXIS_TEST_ADDITIONAL_NAME=1` makes every test homeserver also serve
 `second.test` (inline signing key, self-check off), and the test helper
 `register_user` creates users on it. The whole suite then runs with its users
 on a non-primary name:
 
 ```sh
-SYNACK_TEST_ADDITIONAL_NAME=1 python -m twisted.trial -j16 tests
+SYNAXIS_TEST_ADDITIONAL_NAME=1 python -m twisted.trial -j16 tests
 ```
 
 First run (2026-11-29): 439 of 5,836 tests failed. Triaged:

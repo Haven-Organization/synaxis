@@ -196,7 +196,7 @@ class FollowerTypingHandler:
                             "typing": typing,
                         },
                         key=member,
-                        # SynACK: from the typing user's own server name
+                        # Synaxis: from the typing user's own server name
                         origin=get_domain_from_id(member.user_id),
                     )
         except Exception:

@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: admin API for per-user overrides of the remote media download size."""
+"""Synaxis: admin API for per-user overrides of the remote media download size."""
 
 from http import HTTPStatus
 from typing import TYPE_CHECKING

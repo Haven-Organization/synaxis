@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: serving several server names from one deployment.
+"""Synaxis: serving several server names from one deployment.
 
 `server_name` stays the primary name and behaves exactly as in stock Synapse.
 `additional_server_names` lists the other names this deployment is the

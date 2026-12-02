@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: admin API showing whether every configured server name works."""
+"""Synaxis: admin API showing whether every configured server name works."""
 
 from http import HTTPStatus
 from typing import TYPE_CHECKING

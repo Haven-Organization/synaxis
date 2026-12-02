@@ -98,7 +98,7 @@ from tests.server import (
 from tests.test_utils import event_injection, setup_awaitable_errors
 from tests.test_utils.logging_setup import setup_logging
 from tests.utils import (
-    SYNACK_TEST_ADDITIONAL_NAME,
+    SYNAXIS_TEST_ADDITIONAL_NAME,
     checked_cast,
     default_config,
     setupdb,
@@ -1150,10 +1150,10 @@ class HomeserverTestCase(TestCase):
             "mac": want_mac_digest,
             "inhibit_login": True,
         }
-        # SynACK: on the additional test server name, if enabled (tests/utils.py)
+        # Synaxis: on the additional test server name, if enabled (tests/utils.py)
         headers = (
-            [("Host", SYNACK_TEST_ADDITIONAL_NAME)]
-            if SYNACK_TEST_ADDITIONAL_NAME
+            [("Host", SYNAXIS_TEST_ADDITIONAL_NAME)]
+            if SYNAXIS_TEST_ADDITIONAL_NAME
             else None
         )
         channel = self.make_request(

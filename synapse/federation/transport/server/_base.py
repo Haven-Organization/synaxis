@@ -81,7 +81,7 @@ class Authenticator:
         self, request: SynapseRequest, content: JsonDict | None
     ) -> str:
         now = self._clock.time_msec()
-        # SynACK: the request was signed for whichever of our server names it is
+        # Synaxis: the request was signed for whichever of our server names it is
         # addressed to. That is the `destination` in the X-Matrix header (checked
         # below), or for senders that omit it, the host the request was sent to.
         json_request: JsonDict = {
@@ -356,9 +356,9 @@ class BaseFederationServlet:
                     "incoming-federation-request",
                 )
 
-            # SynACK: servlets that need to know which of our server names the
+            # Synaxis: servlets that need to know which of our server names the
             # request was addressed to opt in with this flag (MULTI_DOMAIN.md).
-            if getattr(self, "SYNACK_PASS_DESTINATION", False):
+            if getattr(self, "SYNAXIS_PASS_DESTINATION", False):
                 kwargs["destination"] = (
                     request.federation_destination or self.server_name
                 )

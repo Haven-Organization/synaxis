@@ -698,7 +698,7 @@ class ProfileWorkerStore(SQLBaseStore):
         Args:
             user_id: The user to create the profile for.
         """
-        # SynACK: localpart for the primary's users, full ID for other names
+        # Synaxis: localpart for the primary's users, full ID for other names
         user_localpart = localpart_key(user_id, self.hs.hostname)
         await self.db_pool.simple_upsert(
             table="profiles",

@@ -507,7 +507,7 @@ class UserRestServletV2(UserRestServletV2Get):
                 user_type=user_type,
                 by_admin=True,
                 approved=new_user_approved,
-                # SynACK: on the server name in the requested user ID, which may
+                # Synaxis: on the server name in the requested user ID, which may
                 # be any of ours (stock always used the primary).
                 server_name=target_user.domain,
             )
@@ -730,7 +730,7 @@ class UserRegisterServlet(RestServlet):
         register = RegisterRestServlet(self.hs)
 
         user_id = await register.registration_handler.register_user(
-            # SynACK: on the server name of the host the request was sent to.
+            # Synaxis: on the server name of the host the request was sent to.
             # Unknown hosts (e.g. a localhost URL) mean the primary, as in stock.
             server_name=self.hs.get_server_name_for_request(request),
             localpart=body["username"].lower(),

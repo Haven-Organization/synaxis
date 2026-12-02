@@ -197,11 +197,11 @@ class ContentRepositoryConfig(Config):
         )
 
         self.max_upload_size = self.parse_size(config.get("max_upload_size", "50M"))
-        # SynACK: the largest per-user upload size the admin API will accept.
+        # Synaxis: the largest per-user upload size the admin API will accept.
         self.max_upload_size_override_limit = self.parse_size(
             config.get("max_upload_size_override_limit", self.max_upload_size)
         )
-        # SynACK: the largest per-user remote media download size the admin API
+        # Synaxis: the largest per-user remote media download size the admin API
         # will accept. Remote fetches are otherwise capped at `max_upload_size`.
         self.max_download_size_override_limit = self.parse_size(
             config.get("max_download_size_override_limit", self.max_upload_size)

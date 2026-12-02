@@ -704,9 +704,9 @@ async def filter_events_for_server(
 
     Args:
         storage
-        target_server_name: the server the events are for. SynACK: a set of
+        target_server_name: the server the events are for. Synaxis: a set of
             server names when filtering for all of our own names at once.
-        local_server_name: our server name. SynACK: or all of our server names.
+        local_server_name: our server name. Synaxis: or all of our server names.
         events
         redact: Controls what to do with events which have been filtered out.
             If True, include their redacted forms; if False, omit them entirely.
@@ -764,7 +764,7 @@ async def filter_events_for_server(
         target_server_name,
     )
 
-    # SynACK: with a set of target names (all of our own names), an event is
+    # Synaxis: with a set of target names (all of our own names), an event is
     # visible if it is visible to any one of them.
     target_server_names = (
         [target_server_name]

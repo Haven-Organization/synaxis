@@ -311,7 +311,7 @@ class DirectoryHandler:
         servers_set = set(extra_servers) | set(servers)
 
         # If this server is in the list of servers, return it first.
-        # SynACK: any of our names; the primary first, then the others.
+        # Synaxis: any of our names; the primary first, then the others.
         local_servers = [s for s in servers_set if self.hs.is_mine_server_name(s)]
         if local_servers:
             local_servers.sort(key=lambda s: (s != self.server_name, s))

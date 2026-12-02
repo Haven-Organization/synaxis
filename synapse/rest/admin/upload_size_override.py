@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: admin API for per-user overrides of `max_upload_size`."""
+"""Synaxis: admin API for per-user overrides of `max_upload_size`."""
 
 from http import HTTPStatus
 from typing import TYPE_CHECKING

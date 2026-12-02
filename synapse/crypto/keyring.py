@@ -222,7 +222,7 @@ class Keyring:
             # build a FetchKeyResult for each of our own keys, to shortcircuit the
             # fetcher.
             #
-            # SynACK: keyed by server name first. With several local names, a key
+            # Synaxis: keyed by server name first. With several local names, a key
             # of one name must never verify a signature claimed by another.
             self._local_verify_keys: dict[str, dict[str, FetchKeyResult]] = {}
             multi_domain = hs.config.multi_domain

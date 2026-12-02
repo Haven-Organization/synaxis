@@ -1,43 +1,43 @@
-# Maintaining SynACK
+# Maintaining Synaxis
 
-SynACK is stock Synapse plus a small set of patches. This document describes
+Synaxis is stock Synapse plus a small set of patches. This document describes
 how those patches are tracked and how new upstream releases are merged.
 
 ## Layout
 
-- `main` contains the complete upstream Synapse history, with the SynACK
+- `main` contains the complete upstream Synapse history, with the Synaxis
   commits on top. Upstream commits keep their original authors.
 - Upstream is the `upstream` remote, `https://github.com/element-hq/synapse.git`.
-  SynACK follows upstream release tags (`v1.x.y`), not `develop`.
-- `.synack/UPSTREAM_BASE` records the last unmodified upstream release that
+  Synaxis follows upstream release tags (`v1.x.y`), not `develop`.
+- `.synaxis/UPSTREAM_BASE` records the last unmodified upstream release that
   was merged (tag and commit). It is the reference point for everything below.
 
-Files that exist only in SynACK: `README.md`, `SYNACK.md`, `.synack/`,
-`scripts-dev/synack-sync-upstream.sh`, and a block at the end of `.gitignore`.
+Files that exist only in Synaxis: `README.md`, `SYNAXIS.md`, `.synaxis/`,
+`scripts-dev/synaxis-sync-upstream.sh`, and a block at the end of `.gitignore`.
 
-`.github/dependabot.yml` is deleted in SynACK. Dependency updates arrive
+`.github/dependabot.yml` is deleted in Synaxis. Dependency updates arrive
 through upstream release merges, so the fork does not take separate Dependabot
 pull requests. If upstream changes that file, the merge reports a
 modify/delete conflict; resolve it by keeping the file deleted
 (`git rm .github/dependabot.yml`).
 
-SynACK is AGPL only. `LICENSE-COMMERCIAL` is deleted and the license fields in
+Synaxis is AGPL only. `LICENSE-COMMERCIAL` is deleted and the license fields in
 `pyproject.toml`, `docker/Dockerfile` and `debian/copyright` name only
 `AGPL-3.0-or-later`. If an upstream merge touches those lines or restores the
 file, keep the AGPL-only version. Copyright and license headers inside source
 files are upstream's and are left as they are.
 
-## Seeing what SynACK changes
+## Seeing what Synaxis changes
 
 ```sh
-scripts-dev/synack-sync-upstream.sh --status
+scripts-dev/synaxis-sync-upstream.sh --status
 ```
 
 This prints the upstream base and a diffstat of every file that differs from
 stock Synapse at that base. For the full diff:
 
 ```sh
-base=$(sed -n 's/^commit: //p' .synack/UPSTREAM_BASE)
+base=$(sed -n 's/^commit: //p' .synaxis/UPSTREAM_BASE)
 git diff $base HEAD
 ```
 
@@ -48,8 +48,8 @@ Current patches and the files they touch:
 | HTTP Range requests for local media | `synapse/media/_base.py`, `synapse/media/media_storage.py` |
 | Legacy media endpoints fetch over federation | `synapse/rest/media/download_resource.py`, `synapse/rest/media/thumbnail_resource.py` |
 | Remote media fallback through another homeserver | `synapse/config/repository.py`, `synapse/media/media_repository.py` |
-| Per-user upload size overrides | `synapse/storage/schema/main/delta/95/50_synack_upload_size_override.sql`, `synapse/storage/databases/main/upload_size_override.py`, `synapse/storage/databases/main/__init__.py`, `synapse/app/generic_worker.py`, `synapse/rest/admin/upload_size_override.py`, `synapse/rest/admin/__init__.py`, `synapse/config/repository.py`, `synapse/app/_base.py`, `synapse/rest/media/upload_resource.py`, `synapse/rest/media/config_resource.py`, `synapse/rest/client/media.py` |
-| Per-user download size overrides | `synapse/storage/schema/main/delta/95/51_synack_download_size_override.sql`, `synapse/storage/databases/main/download_size_override.py`, `synapse/storage/databases/main/__init__.py`, `synapse/app/generic_worker.py`, `synapse/rest/admin/download_size_override.py`, `synapse/rest/admin/__init__.py`, `synapse/config/repository.py`, `synapse/media/media_repository.py`, `synapse/media/thumbnailer.py`, `synapse/rest/client/media.py`, `synapse/rest/media/download_resource.py`, `synapse/rest/media/thumbnail_resource.py` |
+| Per-user upload size overrides | `synapse/storage/schema/main/delta/95/50_synaxis_upload_size_override.sql`, `synapse/storage/databases/main/upload_size_override.py`, `synapse/storage/databases/main/__init__.py`, `synapse/app/generic_worker.py`, `synapse/rest/admin/upload_size_override.py`, `synapse/rest/admin/__init__.py`, `synapse/config/repository.py`, `synapse/app/_base.py`, `synapse/rest/media/upload_resource.py`, `synapse/rest/media/config_resource.py`, `synapse/rest/client/media.py` |
+| Per-user download size overrides | `synapse/storage/schema/main/delta/95/51_synaxis_download_size_override.sql`, `synapse/storage/databases/main/download_size_override.py`, `synapse/storage/databases/main/__init__.py`, `synapse/app/generic_worker.py`, `synapse/rest/admin/download_size_override.py`, `synapse/rest/admin/__init__.py`, `synapse/config/repository.py`, `synapse/media/media_repository.py`, `synapse/media/thumbnailer.py`, `synapse/rest/client/media.py`, `synapse/rest/media/download_resource.py`, `synapse/rest/media/thumbnail_resource.py` |
 
 Tests for the first three are in `tests/media/test_base.py`,
 `tests/media/test_media_storage.py` and `tests/rest/client/test_media.py`;
@@ -62,16 +62,16 @@ upload and download size overrides are tested in
 The size overrides add two tables, created by deltas in
 `synapse/storage/schema/main/delta/95/`:
 
-- `upload_size_override`, by `50_synack_upload_size_override.sql`
-- `download_size_override`, by `51_synack_download_size_override.sql`
+- `upload_size_override`, by `50_synaxis_upload_size_override.sql`
+- `download_size_override`, by `51_synaxis_download_size_override.sql`
 
 Stock Synapse ignores the tables, so rolling back to stock Synapse of the same
 version stays safe.
 
 A new database is built from the newest snapshot in
 `synapse/storage/schema/main/full_schemas/` plus the deltas after it, so a
-SynACK delta in a directory at or below that snapshot would be skipped. When
-an upstream merge adds a snapshot at or above 95, copy the SynACK deltas into
+Synaxis delta in a directory at or below that snapshot would be skipped. When
+an upstream merge adds a snapshot at or above 95, copy the Synaxis deltas into
 the first delta directory after the snapshot under new file names. They use
 `CREATE TABLE IF NOT EXISTS`, so running them twice is harmless.
 
@@ -83,7 +83,7 @@ added, changed or dropped.
 Start from a clean working tree, then:
 
 ```sh
-scripts-dev/synack-sync-upstream.sh v1.162.0
+scripts-dev/synaxis-sync-upstream.sh v1.162.0
 ```
 
 The script:
@@ -91,18 +91,18 @@ The script:
 1. Fetches the tag from upstream.
 2. Compares **stock Synapse at the recorded base** with **stock Synapse at the
    new tag**. That is the true set of upstream changes since the last merge.
-3. Compares the recorded base with `main` to get the SynACK changes, and lists
+3. Compares the recorded base with `main` to get the Synaxis changes, and lists
    the files changed by both sides.
 4. Merges the new tag into the working tree using the recorded base as the
-   merge base, updates `.synack/UPSTREAM_BASE`, and leaves the merge
+   merge base, updates `.synaxis/UPSTREAM_BASE`, and leaves the merge
    uncommitted for review.
 
-The file lists are written to `.git/synack-sync/` (`upstream-changes`,
-`synack-changes`, `overlap`).
+The file lists are written to `.git/synaxis-sync/` (`upstream-changes`,
+`synaxis-changes`, `overlap`).
 
 ### Rules for resolving the merge
 
-- Keep the SynACK patches. An upstream change to the same file is merged with
+- Keep the Synaxis patches. An upstream change to the same file is merged with
   ours, not chosen over it.
 - If upstream has implemented the same feature itself, prefer the upstream
   implementation and drop ours, unless ours still does something we need that
@@ -118,10 +118,10 @@ The file lists are written to `.git/synack-sync/` (`upstream-changes`,
 
   ```sh
   git diff <base> <new-tag> -- <path>   # what upstream changed
-  git diff <base> HEAD -- <path>        # what SynACK changed
+  git diff <base> HEAD -- <path>        # what Synaxis changed
   ```
 
-  A clean automatic merge can still drop or break a SynACK line that sits next
+  A clean automatic merge can still drop or break a Synaxis line that sits next
   to an upstream change, so read the merged file, not only the conflict hunks.
 
 ### Before committing

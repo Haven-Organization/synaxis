@@ -256,7 +256,7 @@ class FederationEventHandler:
         #
         # Note that if we were never in the room then we would have already
         # dropped the event, since we wouldn't know the room version.
-        # SynACK: any of our names. PDUs must keep flowing while one is joined.
+        # Synaxis: any of our names. PDUs must keep flowing while one is joined.
         is_in_room = await self._event_auth_handler.is_local_host_in_room(room_id)
         if not is_in_room:
             # Check if this is a leave event rescinding an invite

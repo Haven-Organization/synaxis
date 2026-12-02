@@ -1079,7 +1079,7 @@ class FederationClient(FederationBase):
             # The protoevent received over the JSON wire may not have all
             # the required fields. Lets just gloss over that because
             # there's some we never care about
-            # SynACK: signed by the joining user's server name (set by the
+            # Synaxis: signed by the joining user's server name (set by the
             # decorator above), which must match the event's sender.
             origin = current_federation_origin() or self.server_name
             ev = builder.create_local_event_from_event_dict(

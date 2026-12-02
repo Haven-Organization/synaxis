@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: per-user overrides of the largest remote media file fetched for a user."""
+"""Synaxis: per-user overrides of the largest remote media file fetched for a user."""
 
 from typing import TYPE_CHECKING
 

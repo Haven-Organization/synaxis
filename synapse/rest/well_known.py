@@ -43,7 +43,7 @@ class WellKnownBuilder:
     async def get_well_known(self, server_name: str | None = None) -> JsonDict | None:
         """
         Args:
-            server_name: SynACK: which of our server names to describe. Defaults to
+            server_name: Synaxis: which of our server names to describe. Defaults to
                 the primary.
         """
         if not self._config.server.serve_client_wellknown:
@@ -101,7 +101,7 @@ class ServerWellKnownResource(Resource):
         self._hs = hs
         self._serve_server_wellknown = hs.config.server.serve_server_wellknown
 
-        # SynACK: one response per server name, chosen by the request's host.
+        # Synaxis: one response per server name, chosen by the request's host.
         self._responses: dict[str, bytes] = {}
         for server_name in hs.hostnames:
             host, port = parse_server_name(server_name)

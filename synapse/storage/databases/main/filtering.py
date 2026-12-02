@@ -201,7 +201,7 @@ class FilteringWorkerStore(SQLBaseStore):
                 sql,
                 (
                     user_id.to_string(),
-                    # SynACK: full user ID for users of an additional name
+                    # Synaxis: full user ID for users of an additional name
                     localpart_key(user_id, self.hs.hostname),
                     filter_id,
                     bytearray(def_json),

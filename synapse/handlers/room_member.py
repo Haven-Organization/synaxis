@@ -1416,7 +1416,7 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
         # If the local server is not one of allowed servers, then a remote
         # join must be done. Return the list of prospective servers based on
         # which can issue invites.
-        # SynACK: a local join is possible if any of our names can issue invites.
+        # Synaxis: a local join is possible if any of our names can issue invites.
         if servers_that_can_issue_invite.isdisjoint(self.hs.hostnames):
             return True, list(servers_that_can_issue_invite)
 
@@ -1439,7 +1439,7 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
         ] = await self.event_auth_handler.get_user_which_could_invite(
             room_id,
             state_before_join,
-            # SynACK: ideally on the joining user's own server name
+            # Synaxis: ideally on the joining user's own server name
             prefer_server_name=get_domain_from_id(user_id),
         )
 

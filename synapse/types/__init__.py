@@ -321,7 +321,7 @@ def create_requester(
 
 
 def localpart_key(user_id: "UserID", primary_server_name: str) -> str:
-    """SynACK: the value stored for a local user in the columns that stock Synapse
+    """Synaxis: the value stored for a local user in the columns that stock Synapse
     keys by localpart alone (`profiles.user_id`, `user_filters.user_id`,
     `delayed_events.user_localpart`).
 
@@ -335,7 +335,7 @@ def localpart_key(user_id: "UserID", primary_server_name: str) -> str:
 
 
 def user_id_from_localpart_key(key: str, primary_server_name: str) -> "UserID":
-    """SynACK: the inverse of `localpart_key`."""
+    """Synaxis: the inverse of `localpart_key`."""
     if key.startswith("@"):
         return UserID.from_string(key)
     return UserID(key, primary_server_name)

@@ -43,7 +43,7 @@ class TransactionActions:
         self._primary_server_name = primary_server_name
 
     def _stored_transaction_id(self, transaction: Transaction) -> str:
-        """SynACK: the ID a received transaction is recorded under.
+        """Synaxis: the ID a received transaction is recorded under.
 
         `received_transactions` is unique on (transaction_id, origin), but a
         remote may number its transactions per destination, so transactions to

@@ -177,7 +177,7 @@ class EmailRegisterRequestTokenRestServlet(RestServlet):
             email,
             client_secret,
             send_attempt,
-            # SynACK: from the server name of the host the request was sent to
+            # Synaxis: from the server name of the host the request was sent to
             functools.partial(
                 self.registration_mailer.send_registration_mail,
                 server_name=self.hs.get_server_name_for_request(request),
@@ -390,7 +390,7 @@ class UsernameAvailabilityRestServlet(RestServlet):
 
             username = parse_string(request, "username", required=True)
 
-            # SynACK: on the server name of the host the request was sent to.
+            # Synaxis: on the server name of the host the request was sent to.
             await self.registration_handler.check_username(
                 username,
                 server_name=self.hs.get_server_name_for_request(request, strict=True),
@@ -562,7 +562,7 @@ class RegisterRestServlet(RestServlet):
         if not self._registration_enabled:
             raise SynapseError(403, "Registration has been disabled", Codes.FORBIDDEN)
 
-        # SynACK: the account is created on the server name of the host the
+        # Synaxis: the account is created on the server name of the host the
         # request was sent to; an unknown host is refused rather than assumed to
         # be the primary (MULTI_DOMAIN.md).
         server_name = self.hs.get_server_name_for_request(request, strict=True)
@@ -580,7 +580,7 @@ class RegisterRestServlet(RestServlet):
         # Check if this account is upgrading from a guest account.
         guest_access_token = body.get("guest_access_token", None)
         if isinstance(guest_access_token, str):
-            # SynACK: a guest is upgraded on the server name it already has.
+            # Synaxis: a guest is upgraded on the server name it already has.
             guest = await self.auth.get_user_by_access_token(guest_access_token)
             server_name = guest.user.domain
 

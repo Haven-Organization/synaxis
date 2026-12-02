@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: per-user overrides of `max_upload_size`."""
+"""Synaxis: per-user overrides of `max_upload_size`."""
 
 from twisted.internet.testing import MemoryReactor
 from twisted.web.resource import Resource

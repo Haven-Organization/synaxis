@@ -1010,7 +1010,7 @@ class UserDirectoryStore(UserDirectoryBackgroundUpdateStore):
 
         join_args: tuple[str, ...] = (user_id,)
 
-        # SynACK: the directory is separate per server name (MULTI_DOMAIN.md).
+        # Synaxis: the directory is separate per server name (MULTI_DOMAIN.md).
         # Users of our other names are treated like remote users: found through
         # public or shared rooms, never as "all local users", and ranked as
         # remote.

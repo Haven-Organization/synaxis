@@ -684,7 +684,7 @@ class FederationHandler:
 
         self._federation_event_handler.room_queues[room_id] = []
 
-        # SynACK: "joined" means any of our names. Otherwise a room that another
+        # Synaxis: "joined" means any of our names. Otherwise a room that another
         # of our names is in would have its extremities wiped below.
         is_host_joined = await self.store.is_any_host_joined(room_id, self.hs.hostnames)
 
@@ -1623,7 +1623,7 @@ class FederationHandler:
         event.internal_metadata.outlier = True
         event.internal_metadata.out_of_band_membership = True
 
-        # SynACK: co-signed by the invitee's server name (MULTI_DOMAIN.md)
+        # Synaxis: co-signed by the invitee's server name (MULTI_DOMAIN.md)
         invitee_server_name = get_domain_from_id(event.state_key)
         event.signatures.update(
             compute_event_signature(
@@ -2076,7 +2076,7 @@ class FederationHandler:
 
                     # We need to tell the transaction queue to send this out, even
                     # though the sender isn't a local user.
-                    # SynACK: as the server name of the invited (local) user
+                    # Synaxis: as the server name of the invited (local) user
                     invitee_server_name = get_domain_from_id(event.state_key)
                     event.internal_metadata.send_on_behalf_of = (
                         invitee_server_name

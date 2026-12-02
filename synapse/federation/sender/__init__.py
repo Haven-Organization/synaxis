@@ -825,7 +825,7 @@ class FederationSender(AbstractFederationSender):
         # table and we'll get back to it later.
 
         destinations = set(destinations)
-        # SynACK: never send to any of our own server names.
+        # Synaxis: never send to any of our own server names.
         destinations.difference_update(self.hs.hostnames)
         logger.debug("Sending to: %s", str(destinations))
 
@@ -1060,7 +1060,7 @@ class FederationSender(AbstractFederationSender):
             return
 
         edu = Edu(
-            # SynACK: which of our server names the EDU is from (default primary)
+            # Synaxis: which of our server names the EDU is from (default primary)
             origin=origin or self.server_name,
             destination=destination,
             edu_type=edu_type,

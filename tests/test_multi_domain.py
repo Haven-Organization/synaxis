@@ -5,7 +5,7 @@
 # <https://www.gnu.org/licenses/agpl-3.0.html>.
 #
 
-"""SynACK: one deployment serving several server names (MULTI_DOMAIN.md)."""
+"""Synaxis: one deployment serving several server names (MULTI_DOMAIN.md)."""
 
 from typing import Callable
 from unittest.mock import Mock
@@ -248,7 +248,7 @@ class MultiDomainTestCase(unittest.FederatingHomeserverTestCase):
     def test_inbound_request_verified_for_addressed_name(self) -> None:
         self.register_user("alice", "pass")
         # Signed for the second name, with the destination in the header. Before
-        # SynACK this failed: the signature was checked as if sent to the primary.
+        # Synaxis this failed: the signature was checked as if sent to the primary.
         channel = self._signed_request(SECOND, "matrix.second.example")
         self.assertEqual(channel.code, 200, channel.json_body)
         # Old-style headers without a destination: the host decides which name
@@ -847,7 +847,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
             self.edus.append((origin, content))
 
         registry = hs.get_federation_registry()
-        registry.register_edu_handler("org.synack.test", on_test_edu)
+        registry.register_edu_handler("org.synaxis.test", on_test_edu)
         registry.register_edu_handler(EduTypes.DIRECT_TO_DEVICE, on_test_edu)
 
         self.handled_pdus: list[str] = []
@@ -904,14 +904,14 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
 
         # Same remote, other name of ours, while the first is in flight
         second = self._send(
-            SECOND, "t9", edus=[{"edu_type": "org.synack.test", "content": {"n": 1}}]
+            SECOND, "t9", edus=[{"edu_type": "org.synaxis.test", "content": {"n": 1}}]
         )
         code, _ = self.get_success(second)
         self.assertEqual(code, 200)
 
         # Another transaction to the *same* name is still refused, as in stock
         third = self._send(
-            PRIMARY, "t2", edus=[{"edu_type": "org.synack.test", "content": {"n": 2}}]
+            PRIMARY, "t2", edus=[{"edu_type": "org.synaxis.test", "content": {"n": 2}}]
         )
         code, _ = self.get_success(third)
         self.assertEqual(code, 429)
@@ -927,7 +927,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
                 self._send(
                     destination,
                     "1",
-                    edus=[{"edu_type": "org.synack.test", "content": {"n": n}}],
+                    edus=[{"edu_type": "org.synaxis.test", "content": {"n": n}}],
                 )
             )
             self.assertEqual(code, 200)
@@ -940,7 +940,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
             self._send(
                 SECOND,
                 "1",
-                edus=[{"edu_type": "org.synack.test", "content": {"n": 3}}],
+                edus=[{"edu_type": "org.synaxis.test", "content": {"n": 3}}],
             )
         )
         self.assertEqual(code, 200)
@@ -986,7 +986,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
     def test_edu_copies_are_handled_once(self) -> None:
         before = self._duplicates_counted("edu")
         edu = {
-            "edu_type": "org.synack.test",
+            "edu_type": "org.synaxis.test",
             "content": {"user_id": "@x:remote.example"},
         }
         self.get_success(self._send(PRIMARY, "a1", edus=[edu]))
@@ -996,7 +996,7 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
 
         # Different content is a different EDU
         other = {
-            "edu_type": "org.synack.test",
+            "edu_type": "org.synaxis.test",
             "content": {"user_id": "@y:remote.example"},
         }
         self.get_success(self._send(SECOND, "b2", edus=[other]))
@@ -1417,7 +1417,7 @@ class MultiDomainRoomsAndRemainderTestCase(unittest.HomeserverTestCase):
                 )
             )
         }
-        # Before SynACK, the second name's events counted as remote and were
+        # Before Synaxis, the second name's events counted as remote and were
         # deleted by a purge that was told to keep local events.
         self.assertIn("from bob", bodies)
         self.assertIn("from alice", bodies)

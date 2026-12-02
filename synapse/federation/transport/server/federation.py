@@ -84,9 +84,9 @@ class FederationSendServlet(BaseFederationServerServlet):
     # don't want to fill up the ratelimiter with blocked requests.
     RATELIMIT = False
 
-    # SynACK: a transaction is handled per (origin, destination), since a remote
+    # Synaxis: a transaction is handled per (origin, destination), since a remote
     # sends every event separately to each of our names that is in the room.
-    SYNACK_PASS_DESTINATION = True
+    SYNAXIS_PASS_DESTINATION = True
 
     # This is when someone is trying to send us a bunch of data.
     async def on_PUT(

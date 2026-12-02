@@ -141,17 +141,17 @@ class ByteParser(ByteWriteable, Generic[T], abc.ABC):
         """
 
 
-# SynACK: which of our server names outgoing federation requests are made as
+# Synaxis: which of our server names outgoing federation requests are made as
 # (MULTI_DOMAIN.md). Set with `federation_origin()` around the code that acts
 # for a user, event or room; unset means the primary name, as in stock Synapse.
 _federation_origin: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "synack_federation_origin", default=None
+    "synaxis_federation_origin", default=None
 )
 
 
 @contextlib.contextmanager
 def federation_origin(origin: str | None) -> Iterator[None]:
-    """SynACK: make the federation requests started inside this block as `origin`.
+    """Synaxis: make the federation requests started inside this block as `origin`.
 
     `None` keeps whatever is in effect (by default the primary name). A request
     captures the origin when it is created, so retries and anything else done
@@ -168,7 +168,7 @@ def federation_origin(origin: str | None) -> Iterator[None]:
 
 
 def current_federation_origin() -> str | None:
-    """SynACK: the origin set by an enclosing `federation_origin()`, if any."""
+    """Synaxis: the origin set by an enclosing `federation_origin()`, if any."""
     return _federation_origin.get()
 
 
@@ -207,7 +207,7 @@ class MatrixFederationRequest:
     """
 
     origin: str | None = attr.ib(factory=current_federation_origin)
-    """SynACK: which of our server names to make the request as; None for the
+    """Synaxis: which of our server names to make the request as; None for the
     primary. Captured from `federation_origin()` when the request is created.
     """
 
@@ -968,7 +968,7 @@ class MatrixFederationHttpClient:
             content: The body of the request
             destination_is: As 'destination', but if the destination is an
                 identity server
-            origin: SynACK: which of our server names to sign as. Defaults to
+            origin: Synaxis: which of our server names to sign as. Defaults to
                 the one set by `federation_origin()`, else the primary.
 
         Returns:

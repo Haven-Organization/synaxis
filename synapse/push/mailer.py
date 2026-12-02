@@ -138,7 +138,7 @@ class Mailer:
         logger.info("Created Mailer for app_name %s", app_name)
 
     def _public_baseurl(self, server_name: str | None) -> str:
-        """SynACK: the public base URL of one of our server names (default primary)."""
+        """Synaxis: the public base URL of one of our server names (default primary)."""
         if server_name is None or not self.hs.is_mine_server_name(server_name):
             return self.hs.config.server.public_baseurl
         return self.hs.config.multi_domain.public_baseurls[server_name]
@@ -373,7 +373,7 @@ class Mailer:
             )
 
         unsubscribe_link = self._make_unsubscribe_link(user_id, app_id, email_address)
-        # SynACK: the recipient's own server name (MULTI_DOMAIN.md)
+        # Synaxis: the recipient's own server name (MULTI_DOMAIN.md)
         server_name = get_domain_from_id(user_id)
 
         template_vars: TemplateVars = {
@@ -408,7 +408,7 @@ class Mailer:
         """Send an email with the given information and template text
 
         Args:
-            server_name: SynACK: which of our server names the mail is from;
+            server_name: Synaxis: which of our server names the mail is from;
                 defaults to the primary.
         """
         template_vars: TemplateVars = {

@@ -138,7 +138,7 @@ class LoginRestServlet(RestServlet):
 
     def on_GET(self, request: SynapseRequest) -> tuple[int, JsonDict]:
         flows: list[JsonDict] = []
-        # SynACK: SSO, CAS and JWT logins are only available on the primary
+        # Synaxis: SSO, CAS and JWT logins are only available on the primary
         # server name for now (MULTI_DOMAIN.md), so they are not advertised to
         # clients of the others.
         primary = self.hs.get_server_name_for_request(request) == self.hs.hostname
@@ -279,7 +279,7 @@ class LoginRestServlet(RestServlet):
                     approval_notice_medium=ApprovalNoticeMedium.NONE,
                 )
 
-        # SynACK: describe the server name of the account that logged in.
+        # Synaxis: describe the server name of the account that logged in.
         well_known_data = await self._well_known_builder.get_well_known(
             get_domain_from_id(result["user_id"])
         )
@@ -316,7 +316,7 @@ class LoginRestServlet(RestServlet):
         if user.startswith("@"):
             qualified_user_id = user
         else:
-            # SynACK: an application service's users are on its sender's name, if
+            # Synaxis: an application service's users are on its sender's name, if
             # that is one of ours (stock: always the primary).
             server_name = appservice.sender.domain
             if not self.hs.is_mine_server_name(server_name):
@@ -370,7 +370,7 @@ class LoginRestServlet(RestServlet):
         canonical_user_id, callback = await self.auth_handler.validate_login(
             login_submission,
             ratelimit=True,
-            # SynACK: a bare username means the account on the server name of the
+            # Synaxis: a bare username means the account on the server name of the
             # host the client logs in through
             server_name=server_name,
         )
@@ -677,7 +677,7 @@ class SsoRedirectServlet(RestServlet):
         if not self._public_baseurl:
             raise SynapseError(400, "SSO requires a valid public_baseurl")
 
-        # SynACK: SSO creates and logs in accounts on the primary server name only
+        # Synaxis: SSO creates and logs in accounts on the primary server name only
         # (MULTI_DOMAIN.md); refuse it for the others rather than log users in
         # with an account on a name they did not ask for.
         server_name = self._hs.get_server_name_for_request(request)
