@@ -100,6 +100,7 @@ Current patches and the files they touch:
 | Per-user download size overrides | `synapse/storage/schema/main/delta/95/51_synaxis_download_size_override.sql`, `synapse/storage/databases/main/download_size_override.py`, `synapse/storage/databases/main/__init__.py`, `synapse/app/generic_worker.py`, `synapse/rest/admin/download_size_override.py`, `synapse/rest/admin/__init__.py`, `synapse/config/repository.py`, `synapse/media/media_repository.py`, `synapse/media/thumbnailer.py`, `synapse/rest/client/media.py`, `synapse/rest/media/download_resource.py`, `synapse/rest/media/thumbnail_resource.py` |
 | Several server names from one deployment | see `MULTI_DOMAIN.md` |
 | Reported name and version | `synapse/util/synaxis_version.py`, `synapse/federation/transport/server/federation.py` |
+| No startup state resync for rooms with no local users | `synapse/handlers/federation.py` (tested in `tests/handlers/test_federation.py`) |
 
 Tests for the first three are in `tests/media/test_base.py`,
 `tests/media/test_media_storage.py` and `tests/rest/client/test_media.py`;

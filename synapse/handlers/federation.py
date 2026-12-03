@@ -2383,6 +2383,18 @@ class FederationHandler:
 
         partial_state_rooms = await self.store.get_partial_state_room_resync_info()
         for room_id, resync_info in partial_state_rooms.items():
+            # Synaxis: skip rooms none of our users is still in (they left
+            # before the resync finished). Remote servers refuse to send state
+            # to a server that is not in the room, so the resync could only
+            # fail, again on every start. If a local user joins again, the
+            # join starts a new resync. See matrix-org/synapse#12802.
+            if not await self.store.get_local_users_in_room(room_id):
+                logger.info(
+                    "Not resuming state resync for %s: no local users are joined",
+                    room_id,
+                )
+                continue
+
             self._start_partial_state_room_sync(
                 initial_destination=resync_info.joined_via,
                 other_destinations=resync_info.servers_in_room,

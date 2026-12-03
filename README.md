@@ -274,6 +274,14 @@ the User-Agent of outgoing requests and the admin API's `server_version` keep
 the Synapse version, so tools that read it to decide what the server supports
 keep working.
 
+### No endless state resync for rooms that were left
+
+Synapse joins large rooms with part of their state first and fetches the rest
+in the background. If every local user leaves before that finishes, other
+servers refuse to send the state, and stock Synapse tries again, and fails, on
+every start. Synaxis skips the resync at startup for rooms no local user is in;
+a new join starts it again.
+
 ## Installing
 
 ### Arch Linux
