@@ -1170,6 +1170,26 @@ class MultiDomainOutboundTestCase(unittest.FederatingHomeserverTestCase):
             ],
         )
 
+    def test_remote_senders_event_without_relay_name_goes_as_primary(self) -> None:
+        # Events of remote senders we pass on (e.g. their membership in a room we
+        # host) mostly have no name recorded to relay them as.
+        manager = TransactionManager(self.hs)
+        origins: list[str] = []
+
+        async def send_transaction(
+            transaction: Transaction, json_data_callback: Callable[[], JsonDict]
+        ) -> JsonDict:
+            json_data_callback()
+            origins.append(transaction.origin)
+            return {"pdus": {}}
+
+        manager._transport_layer.send_transaction = send_transaction  # type: ignore[method-assign,assignment]
+
+        pdu = self._make_pdu("@c:remote.example")
+        self.assertIsNone(pdu.internal_metadata.get_send_on_behalf_of())
+        self.get_success(manager.send_new_transaction("other.example", [pdu], []))
+        self.assertEqual(origins, [PRIMARY])
+
     def test_queue_edus_carry_their_users_name(self) -> None:
         queue = PerDestinationQueue(
             self.hs, TransactionManager(self.hs), "remote.example"

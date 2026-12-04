@@ -128,7 +128,7 @@ class TransactionManager:
             sender_server_name = get_domain_from_id(pdu.sender)
             if sender_server_name not in self._hostnames:
                 sender_server_name = (
-                    pdu.internal_metadata.send_on_behalf_of or self.server_name
+                    pdu.internal_metadata.get_send_on_behalf_of() or self.server_name
                 )
             origin = self._origin_of(sender_server_name)
             if batches and batches[-1][0] == origin:
