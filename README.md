@@ -75,6 +75,12 @@ additional_server_names:
     public_baseurl: https://matrix.example.com/
     # Optional: further HTTP hosts that address this name
     hosts: [matrix.example.com]
+    # Optional: registration options of this name. Any left out keep the
+    # top-level value.
+    registration:
+      enable_registration: true
+      registration_requires_token: true
+      enable_registration_without_verification: false
 ```
 
 A missing signing key is generated with `--generate-keys`, as for the primary.
@@ -123,6 +129,12 @@ A misconfigured proxy is caught early instead of failing silently:
   and finds the other names' users the way it finds remote users, through
   shared rooms.
 - **Server notices** are sent by the primary name's notices user.
+- **Registration options per name** are `enable_registration`,
+  `registration_requires_token` and
+  `enable_registration_without_verification`. Everything else about
+  registration (captcha, email or phone, guest access) is set once for all
+  names. Registration tokens are shared: a token is accepted on every name
+  that asks for one.
 
 ### Compatibility and migration
 

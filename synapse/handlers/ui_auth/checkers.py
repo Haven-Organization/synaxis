@@ -261,8 +261,11 @@ class RegistrationTokenAuthChecker(UserInteractiveAuthChecker):
     def __init__(self, hs: "HomeServer"):
         super().__init__(hs)
         self.hs = hs
-        self._enabled = bool(
-            hs.config.registration.registration_requires_token
+        # Synaxis: enabled if any server name requires a token; the registration
+        # flows of each name decide where it is asked for.
+        self._enabled = any(
+            r.registration_requires_token
+            for r in hs.config.multi_domain.registration.values()
         ) or bool(hs.config.registration.enable_registration_token_3pid_bypass)
         self.store = hs.get_datastores().main
 

@@ -89,7 +89,6 @@ class EmailRegisterRequestTokenRestServlet(RestServlet):
         self.server_name = hs.hostname
         self.identity_handler = hs.get_identity_handler()
         self.config = hs.config
-        self._registration_enabled = hs.config.registration.enable_registration
 
         if self.hs.config.email.can_verify_email:
             self.registration_mailer = Mailer(
@@ -114,7 +113,10 @@ class EmailRegisterRequestTokenRestServlet(RestServlet):
                 400, "Email-based registration has been disabled on this server"
             )
 
-        if not self._registration_enabled:
+        # Synaxis: as set for the server name of the host the request was sent to
+        if not self.hs.config.multi_domain.registration[
+            self.hs.get_server_name_for_request(request)
+        ].enable_registration:
             raise SynapseError(
                 403,
                 "Registration is disabled on this homeserver",
@@ -376,7 +378,12 @@ class UsernameAvailabilityRestServlet(RestServlet):
         )
 
     async def on_GET(self, request: Request) -> tuple[int, JsonDict]:
-        if not self.hs.config.registration.enable_registration:
+        # Synaxis: availability, and whether registration is open, on the server
+        # name of the host the request was sent to.
+        server_name = self.hs.get_server_name_for_request(request, strict=True)
+        if not self.hs.config.multi_domain.registration[
+            server_name
+        ].enable_registration:
             raise SynapseError(
                 403, "Registration has been disabled", errcode=Codes.FORBIDDEN
             )
@@ -390,10 +397,8 @@ class UsernameAvailabilityRestServlet(RestServlet):
 
             username = parse_string(request, "username", required=True)
 
-            # Synaxis: on the server name of the host the request was sent to.
             await self.registration_handler.check_username(
-                username,
-                server_name=self.hs.get_server_name_for_request(request, strict=True),
+                username, server_name=server_name
             )
 
             return 200, {"available": True}
@@ -432,7 +437,10 @@ class RegistrationTokenValidityRestServlet(RestServlet):
     async def on_GET(self, request: Request) -> tuple[int, JsonDict]:
         await self.ratelimiter.ratelimit(None, (request.getClientAddress().host,))
 
-        if not self.hs.config.registration.enable_registration:
+        # Synaxis: as set for the server name of the host the request was sent to
+        if not self.hs.config.multi_domain.registration[
+            self.hs.get_server_name_for_request(request)
+        ].enable_registration:
             raise SynapseError(
                 403, "Registration has been disabled", errcode=Codes.FORBIDDEN
             )
@@ -462,7 +470,6 @@ class RegisterRestServlet(RestServlet):
         self.password_policy_handler = hs.get_password_policy_handler()
         self.clock = hs.get_clock()
         self.password_auth_provider = hs.get_password_auth_provider()
-        self._registration_enabled = self.hs.config.registration.enable_registration
         self._refresh_tokens_enabled = (
             hs.config.registration.refreshable_access_token_lifetime is not None
         )
@@ -475,9 +482,17 @@ class RegisterRestServlet(RestServlet):
             and hs.config.experimental.msc3866.require_approval_for_new_accounts
         )
 
-        self._registration_flows = _calculate_registration_flows(
-            hs.config, self.auth_handler
-        )
+        # Synaxis: each server name may have registration options of its own
+        # (`additional_server_names[].registration`), so flows are per name.
+        self._registration = hs.config.multi_domain.registration
+        self._registration_flows = {
+            name: _calculate_registration_flows(
+                hs.config,
+                self.auth_handler,
+                requires_token=settings.registration_requires_token,
+            )
+            for name, settings in self._registration.items()
+        }
 
     @interactive_auth_handler
     async def on_POST(self, request: SynapseRequest) -> tuple[int, JsonDict]:
@@ -559,8 +574,6 @@ class RegisterRestServlet(RestServlet):
             )
 
         # == Normal User Registration == (everyone else)
-        if not self._registration_enabled:
-            raise SynapseError(403, "Registration has been disabled", Codes.FORBIDDEN)
 
         # Synaxis: the account is created on the server name of the host the
         # request was sent to; an unknown host is refused rather than assumed to
@@ -583,6 +596,10 @@ class RegisterRestServlet(RestServlet):
             # Synaxis: a guest is upgraded on the server name it already has.
             guest = await self.auth.get_user_by_access_token(guest_access_token)
             server_name = guest.user.domain
+
+        # Synaxis: whether registration is open, and how, is set per server name.
+        if not self._registration[server_name].enable_registration:
+            raise SynapseError(403, "Registration has been disabled", Codes.FORBIDDEN)
 
         # Pull out the provided password and do basic sanity checks early.
         #
@@ -633,7 +650,7 @@ class RegisterRestServlet(RestServlet):
         # not this will raise a user-interactive auth error.
         try:
             auth_result, params, session_id = await self.auth_handler.check_ui_auth(
-                self._registration_flows,
+                self._registration_flows[server_name],
                 request,
                 body,
                 "register a new account",
@@ -1017,13 +1034,17 @@ class RegisterAppServiceOnlyRestServlet(RestServlet):
 
 
 def _calculate_registration_flows(
-    config: HomeServerConfig, auth_handler: AuthHandler
+    config: HomeServerConfig,
+    auth_handler: AuthHandler,
+    requires_token: bool | None = None,
 ) -> list[list[str]]:
     """Get a suitable flows list for registration
 
     Args:
         config: server configuration
         auth_handler: authorization handler
+        requires_token: Synaxis: whether a registration token is required on the
+            server name the flows are for; defaults to the top-level option.
 
     Returns: a list of supported flows
     """
@@ -1093,7 +1114,9 @@ def _calculate_registration_flows(
             flow.insert(0, LoginType.RECAPTCHA)
 
     # Prepend registration token to all flows if we're requiring a token
-    if config.registration.registration_requires_token:
+    if requires_token is None:
+        requires_token = config.registration.registration_requires_token
+    if requires_token:
         for flow in flows:
             if LoginType.REGISTRATION_TOKEN not in flow:
                 flow.insert(0, LoginType.REGISTRATION_TOKEN)

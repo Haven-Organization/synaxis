@@ -111,7 +111,8 @@ class MasConfig(Config):
                 ("password_config", "enabled"),
             )
 
-        if root.registration.enable_registration:
+        # Synaxis: on any server name
+        if any(r.enable_registration for r in root.multi_domain.registration.values()):
             raise ConfigError(
                 "Registration cannot be enabled when OAuth delegation is enabled",
                 ("enable_registration",),

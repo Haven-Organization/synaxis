@@ -39,6 +39,20 @@ class AdditionalServerName:
     hosts: frozenset[str]
 
 
+@attr.s(frozen=True, slots=True, auto_attribs=True)
+class RegistrationSettings:
+    """The registration options that can differ between server names."""
+
+    enable_registration: bool
+    registration_requires_token: bool
+    enable_registration_without_verification: bool
+
+
+# The keys an entry's `registration` mapping may set. Any it leaves out keep the
+# value of the top-level option of the same name.
+REGISTRATION_OPTIONS = tuple(attr.fields_dict(RegistrationSettings))
+
+
 def _host_of_url(url: str) -> str:
     return (urllib.parse.urlsplit(url).hostname or "").lower()
 
@@ -67,6 +81,7 @@ class MultiDomainConfig(Config):
             raise ConfigError("Must be a list", ("additional_server_names",))
 
         self.additional_server_names: dict[str, AdditionalServerName] = {}
+        registrations: dict[str, RegistrationSettings] = {}
         for i, entry in enumerate(entries):
             path = ("additional_server_names", str(i))
             if not isinstance(entry, dict):
@@ -121,6 +136,26 @@ class MultiDomainConfig(Config):
                 raise ConfigError("Must be a list of strings", path + ("hosts",))
             hosts.update(h.lower() for h in extra_hosts)
 
+            registration = entry.get("registration", {})
+            if not isinstance(registration, dict):
+                raise ConfigError("Must be a mapping", path + ("registration",))
+            for key, value in registration.items():
+                if key not in REGISTRATION_OPTIONS:
+                    raise ConfigError(
+                        "Unknown option; known are " + ", ".join(REGISTRATION_OPTIONS),
+                        path + ("registration", key),
+                    )
+                if not isinstance(value, bool):
+                    raise ConfigError(
+                        "Must be true or false", path + ("registration", key)
+                    )
+            registrations[server_name] = RegistrationSettings(
+                **{
+                    key: registration.get(key, getattr(self.root.registration, key))
+                    for key in REGISTRATION_OPTIONS
+                }
+            )
+
             self.additional_server_names[server_name] = AdditionalServerName(
                 server_name=server_name,
                 public_baseurl=public_baseurl,
@@ -151,6 +186,18 @@ class MultiDomainConfig(Config):
         self.old_signing_keys: dict[str, dict[str, "VerifyKeyWithExpiry"]] = {
             primary: self.root.key.old_signing_keys,
             **{n: a.old_signing_keys for n, a in self.additional_server_names.items()},
+        }
+        # Registration options of each name: an additional name may override the
+        # top-level ones, so that, say, one name takes sign-ups with a token while
+        # another takes none.
+        self.registration: dict[str, RegistrationSettings] = {
+            primary: RegistrationSettings(
+                **{
+                    key: getattr(self.root.registration, key)
+                    for key in REGISTRATION_OPTIONS
+                }
+            ),
+            **registrations,
         }
         self.public_baseurls: dict[str, str] = {
             primary: self.root.server.public_baseurl,

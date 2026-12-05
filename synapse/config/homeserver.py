@@ -134,17 +134,26 @@ class HomeServerConfig(RootConfig):
     def validate_config(
         self,
     ) -> None:
-        if (
-            self.registration.enable_registration
-            and not self.registration.enable_registration_without_verification
-        ):
+        # Synaxis: each server name may have registration options of its own
+        # (`additional_server_names[].registration`); every name is checked.
+        for server_name, registration in self.multi_domain.registration.items():
+            if (
+                not registration.enable_registration
+                or registration.enable_registration_without_verification
+            ):
+                continue
             if (
                 not self.captcha.enable_registration_captcha
                 and not self.registration.registrations_require_3pid
-                and not self.registration.registration_requires_token
+                and not registration.registration_requires_token
             ):
+                where = (
+                    ""
+                    if server_name == self.server.server_name
+                    else f" (on {server_name}, by its `registration` options)"
+                )
                 raise ConfigError(
-                    "You have enabled open registration without any verification. This is a known vector for "
+                    f"You have enabled open registration{where} without any verification. This is a known vector for "
                     "spam and abuse. If you would like to allow public registration, please consider adding email, "
                     "captcha, or token-based verification. Otherwise this check can be removed by setting the "
                     "`enable_registration_without_verification` config option to `true`."

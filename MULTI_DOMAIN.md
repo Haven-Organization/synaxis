@@ -222,6 +222,14 @@ these rules so the call sites stay one-line changes.
 
 - Registration, availability checks, login with a bare username, guest
   accounts and shared-secret registration use the Host header's name.
+- Each name may override `enable_registration`,
+  `registration_requires_token` and `enable_registration_without_verification`
+  with a `registration` mapping in its `additional_server_names` entry; the
+  primary uses the top-level options. `/register`, `/register/available`, the
+  token validity check and email `requestToken` follow the request's name, and
+  the registration flows are computed per name. Registration tokens stay one
+  table: a token works on every name that asks for one. The startup check
+  against open registration without verification runs for each name.
   `register_user` gains a `server_name` argument. That also fixes an admin-API
   trap: `PUT /_synapse/admin/v2/users/@x:example.com` would otherwise
   create `@x:example.org`.

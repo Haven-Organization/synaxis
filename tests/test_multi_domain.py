@@ -76,11 +76,15 @@ def _write_key(path: str, key_id: str) -> signedjson.key.SigningKey:
 
 
 class MultiDomainConfigTestCase(unittest.TestCase):
-    def _parse(self, additional: object) -> HomeServerConfig:
+    def _parse(self, additional: object, **extra: object) -> HomeServerConfig:
         config_dict = default_config(server_name=PRIMARY)
         config_dict["additional_server_names"] = additional
+        # The test default (open, unverified registration) would not validate
+        config_dict["enable_registration"] = False
+        config_dict.update(extra)
         config = HomeServerConfig()
         config.parse_config_dict(config_dict, "", "")
+        config.validate_config()
         return config
 
     def test_no_additional_names_is_stock(self) -> None:
@@ -119,6 +123,69 @@ class MultiDomainConfigTestCase(unittest.TestCase):
         for additional in bad:
             with self.assertRaises(ConfigError, msg=repr(additional)):
                 self._parse(additional)
+
+    def test_registration_per_name(self) -> None:
+        """An additional name keeps the top-level registration options unless
+        its `registration` mapping overrides them."""
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config = self._parse(
+            [
+                {
+                    "server_name": SECOND,
+                    "signing_key_path": key_path,
+                    "registration": {
+                        "enable_registration": True,
+                        "registration_requires_token": True,
+                    },
+                }
+            ]
+        )
+        registration = config.multi_domain.registration
+        self.assertFalse(registration[PRIMARY].enable_registration)
+        self.assertTrue(registration[SECOND].enable_registration)
+        self.assertTrue(registration[SECOND].registration_requires_token)
+
+        config = self._parse([{"server_name": SECOND, "signing_key_path": key_path}])
+        self.assertEqual(
+            config.multi_domain.registration[SECOND],
+            config.multi_domain.registration[PRIMARY],
+        )
+
+    def test_registration_per_name_is_checked(self) -> None:
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        bad = [
+            {"enable_registration": "yes"},
+            {"enable_registraton": True},
+            ["enable_registration"],
+            # Open registration without any verification, on the second name
+            {"enable_registration": True},
+        ]
+        for registration in bad:
+            with self.assertRaises(ConfigError, msg=repr(registration)):
+                self._parse(
+                    [
+                        {
+                            "server_name": SECOND,
+                            "signing_key_path": key_path,
+                            "registration": registration,
+                        }
+                    ]
+                )
+        # Allowed when explicitly asked for, as at the top level
+        self._parse(
+            [
+                {
+                    "server_name": SECOND,
+                    "signing_key_path": key_path,
+                    "registration": {
+                        "enable_registration": True,
+                        "enable_registration_without_verification": True,
+                    },
+                }
+            ]
+        )
 
 
 class MultiDomainTestCase(unittest.FederatingHomeserverTestCase):
@@ -1813,3 +1880,93 @@ class MultiDomainRetireTestCase(unittest.HomeserverTestCase):
         assert members is not None
         self.assertEqual(members.membership, "leave")
         self.assertEqual(self._retire().json_body["users"], [])
+
+
+class MultiDomainRegistrationOptionsTestCase(unittest.HomeserverTestCase):
+    """Registration closed on the primary, open with a token on another name."""
+
+    servlets = [register.register_servlets]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["enable_registration"] = False
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key_path": key_path,
+                "registration": {
+                    "enable_registration": True,
+                    "registration_requires_token": True,
+                },
+            }
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.get_success(
+            hs.get_datastores().main.create_registration_token("abcd", 1, None)
+        )
+
+    def _request(
+        self, method: str, path: str, host: str, body: object = None
+    ) -> FakeChannel:
+        return self.make_request(
+            method,
+            path,
+            body if body is not None else b"",
+            shorthand=False,
+            custom_headers=[("Host", host)],
+        )
+
+    def _register(self, host: str, auth: JsonDict | None = None) -> FakeChannel:
+        body: JsonDict = {"username": "kim", "password": "pass-123-xyz"}
+        if auth is not None:
+            body["auth"] = auth
+        return self._request("POST", "/_matrix/client/v3/register", host, body)
+
+    def test_closed_on_the_primary(self) -> None:
+        channel = self._register(PRIMARY, {"type": "m.login.dummy"})
+        self.assertEqual(channel.code, 403, channel.json_body)
+        for path in (
+            "/_matrix/client/v3/register/available?username=kim",
+            "/_matrix/client/v1/register/m.login.registration_token/validity?token=abcd",
+        ):
+            channel = self._request("GET", path, PRIMARY)
+            self.assertEqual(channel.code, 403, (path, channel.json_body))
+
+    def test_token_on_the_second_name(self) -> None:
+        channel = self._request(
+            "GET",
+            "/_matrix/client/v1/register/m.login.registration_token/validity?token=abcd",
+            SECOND,
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertTrue(channel.json_body["valid"])
+
+        # Without a token: every flow asks for one
+        channel = self._register(SECOND)
+        self.assertEqual(channel.code, 401, channel.json_body)
+        for flow in channel.json_body["flows"]:
+            self.assertEqual(flow["stages"][0], "m.login.registration_token")
+        session = channel.json_body["session"]
+
+        # The dummy stage alone is not enough
+        channel = self._register(SECOND, {"type": "m.login.dummy", "session": session})
+        self.assertEqual(channel.code, 401, channel.json_body)
+
+        channel = self._register(
+            SECOND,
+            {"type": "m.login.registration_token", "token": "abcd", "session": session},
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(channel.json_body["user_id"], f"@kim:{SECOND}")
+
+        # The token allowed one use
+        channel = self._request(
+            "GET",
+            "/_matrix/client/v1/register/m.login.registration_token/validity?token=abcd",
+            SECOND,
+        )
+        self.assertFalse(channel.json_body["valid"])
