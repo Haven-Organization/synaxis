@@ -7,6 +7,7 @@
 
 """Synaxis: one deployment serving several server names (MULTI_DOMAIN.md)."""
 
+import urllib.parse
 from typing import Callable
 from unittest.mock import Mock
 
@@ -1970,3 +1971,65 @@ class MultiDomainRegistrationOptionsTestCase(unittest.HomeserverTestCase):
             SECOND,
         )
         self.assertFalse(channel.json_body["valid"])
+
+
+class MultiDomainAdminUserSearchTestCase(unittest.HomeserverTestCase):
+    """The admin users list finds users by their whole ID when the search
+    contains "@" or ":"."""
+
+    servlets = [admin.register_servlets, login.register_servlets]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.admin = self.register_user("admin", "pass", admin=True)
+        self.token = self.login("admin", "pass")
+        handler = hs.get_registration_handler()
+        for localpart, server_name in [
+            ("q", PRIMARY),
+            ("q", SECOND),
+            ("q_test", PRIMARY),
+            ("qxtest", SECOND),
+            ("other", SECOND),
+        ]:
+            self.get_success(
+                handler.register_user(localpart=localpart, server_name=server_name)
+            )
+
+    def _search(self, name: str) -> list[str]:
+        channel = self.make_request(
+            "GET",
+            "/_synapse/admin/v2/users?" + urllib.parse.urlencode({"name": name}),
+            access_token=self.token,
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        return sorted(u["name"] for u in channel.json_body["users"])
+
+    def test_search(self) -> None:
+        self.assertEqual(self._search(f"@q:{SECOND}"), [f"@q:{SECOND}"])
+        self.assertEqual(
+            self._search(f":{SECOND}"),
+            [f"@other:{SECOND}", f"@q:{SECOND}", f"@qxtest:{SECOND}"],
+        )
+        # `_` is matched literally, not as a wildcard
+        self.assertEqual(self._search("@q_t"), [f"@q_test:{PRIMARY}"])
+        # Without "@" or ":", the stock localpart and display name search
+        self.assertEqual(
+            self._search("q"),
+            sorted(
+                [
+                    f"@q:{PRIMARY}",
+                    f"@q:{SECOND}",
+                    f"@q_test:{PRIMARY}",
+                    f"@qxtest:{SECOND}",
+                ]
+            ),
+        )
+        self.assertEqual(self._search(SECOND.split(".")[0]), [])

@@ -225,7 +225,9 @@ The following parameters should be set in the URL:
 - `user_id` - Is optional and filters to only return users with user IDs
   that contain this value. This parameter is ignored when using the `name` parameter.
 - `name` - Is optional and filters to only return users with user ID localparts
-  **or** displaynames that contain this value.
+  **or** displaynames that contain this value. Synaxis: a value containing `@`
+  or `:` is matched against the whole user ID instead, for example
+  `:example.com` for every user on that server name.
 - `guests` - string representing a bool - Is optional and if `false` will **exclude** guest users.
   Defaults to `true` to include guest users. Setting this option to `true` is not supported when Matrix Authentication
   Service integration is enabled. [See #15582](https://github.com/matrix-org/synapse/pull/15582)

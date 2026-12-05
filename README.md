@@ -129,6 +129,11 @@ A misconfigured proxy is caught early instead of failing silently:
   and finds the other names' users the way it finds remote users, through
   shared rooms.
 - **Server notices** are sent by the primary name's notices user.
+- **Finding users by server name.** In the admin users list
+  (`GET /_synapse/admin/v2/users`, used by synapse-admin's search box), a
+  `name` search containing `@` or `:` matches the whole user ID:
+  `:example.com` lists that name's users, `@bob:example.com` finds one.
+  Other searches match the localpart or display name, as in stock Synapse.
 - **Registration options per name** are `enable_registration`,
   `registration_requires_token` and
   `enable_registration_without_verification`. Everything else about

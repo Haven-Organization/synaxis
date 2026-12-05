@@ -207,7 +207,9 @@ class DataStore(
             start: start number to begin the query from
             limit: number of rows to retrieve
             user_id: search for user_id. ignored if name is not None
-            name: search for local part of user_id or display name
+            name: search for local part of user_id or display name. Synaxis:
+                a search containing "@" or ":" is matched against the whole
+                user ID instead, so users can be found by server name.
             guests: whether to in include guest users
             deactivated: whether to include deactivated users
             admins: Optional flag to filter admins. If true, only admins are queried.
@@ -237,7 +239,19 @@ class DataStore(
                 order = "ASC"
 
             # `name` is in database already in lower case
-            if name:
+            if name and ("@" in name or ":" in name):
+                # Synaxis: with several server names, `@bob:example.com` or
+                # `:example.com` finds users by their whole ID. Matched literally:
+                # `_`, common in user IDs, is otherwise a LIKE wildcard.
+                literal = (
+                    name.lower()
+                    .replace("\\", "\\\\")
+                    .replace("%", "\\%")
+                    .replace("_", "\\_")
+                )
+                filters.append("name LIKE ? ESCAPE '\\'")
+                args.append("%" + literal + "%")
+            elif name:
                 filters.append("(name LIKE ? OR LOWER(displayname) LIKE ?)")
                 args.extend(["@%" + name.lower() + "%:%", "%" + name.lower() + "%"])
             elif user_id:
