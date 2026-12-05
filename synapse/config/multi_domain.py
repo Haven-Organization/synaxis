@@ -13,6 +13,7 @@ homeserver for, each with its own signing key and public base URL. See
 `MULTI_DOMAIN.md`.
 """
 
+import email.utils
 import os
 import urllib.parse
 from typing import TYPE_CHECKING, Any, Iterable
@@ -24,7 +25,7 @@ from signedjson.types import SigningKey
 from synapse.types import JsonDict
 from synapse.util.stringutils import parse_and_validate_server_name, random_string
 
-from ._base import Config, ConfigError
+from ._base import Config, ConfigError, read_file
 
 if TYPE_CHECKING:
     from .key import VerifyKeyWithExpiry
@@ -51,6 +52,23 @@ class RegistrationSettings:
 # The keys an entry's `registration` mapping may set. Any it leaves out keep the
 # value of the top-level option of the same name.
 REGISTRATION_OPTIONS = tuple(attr.fields_dict(RegistrationSettings))
+
+# The `email` options an additional name may set to send its mail through an
+# account of its own, with their types. Any it leaves out keep the value of
+# the top-level `email` section. `smtp_pass_path` reads the password from a file.
+EMAIL_OPTIONS: dict[str, type] = {
+    "smtp_host": str,
+    "smtp_port": int,
+    "smtp_user": str,
+    "smtp_pass": str,
+    "smtp_pass_path": str,
+    "require_transport_security": bool,
+    "enable_tls": bool,
+    "force_tls": bool,
+    "tlsname": str,
+    "notif_from": str,
+    "app_name": str,
+}
 
 
 def _host_of_url(url: str) -> str:
@@ -82,6 +100,7 @@ class MultiDomainConfig(Config):
 
         self.additional_server_names: dict[str, AdditionalServerName] = {}
         registrations: dict[str, RegistrationSettings] = {}
+        email_overrides: dict[str, dict[str, Any]] = {}
         for i, entry in enumerate(entries):
             path = ("additional_server_names", str(i))
             if not isinstance(entry, dict):
@@ -149,6 +168,10 @@ class MultiDomainConfig(Config):
                     raise ConfigError(
                         "Must be true or false", path + ("registration", key)
                     )
+            email_overrides[server_name] = self._read_email_options(
+                entry.get("email", {}), path + ("email",)
+            )
+
             registrations[server_name] = RegistrationSettings(
                 **{
                     key: registration.get(key, getattr(self.root.registration, key))
@@ -199,6 +222,10 @@ class MultiDomainConfig(Config):
             ),
             **registrations,
         }
+        # The `email` options each additional name overrides (MULTI_DOMAIN.md);
+        # the email section is read after this one, so they are merged where
+        # they are used (`SendEmailHandler`, `Mailer`).
+        self.email_overrides: dict[str, dict[str, Any]] = email_overrides
         self.public_baseurls: dict[str, str] = {
             primary: self.root.server.public_baseurl,
             **{n: a.public_baseurl for n, a in self.additional_server_names.items()},
@@ -220,6 +247,38 @@ class MultiDomainConfig(Config):
             self._add_hosts(
                 name, additional.hosts, ("additional_server_names", str(i), "hosts")
             )
+
+    def _read_email_options(
+        self, options: object, path: tuple[str, ...]
+    ) -> dict[str, Any]:
+        if not isinstance(options, dict):
+            raise ConfigError("Must be a mapping", path)
+        result: dict[str, Any] = {}
+        for key, value in options.items():
+            expected = EMAIL_OPTIONS.get(key)
+            if expected is None:
+                raise ConfigError(
+                    "Unknown option; known are " + ", ".join(EMAIL_OPTIONS),
+                    path + (key,),
+                )
+            # bool is a subclass of int; a port of `true` is a mistake
+            if not isinstance(value, expected) or (
+                expected is int and isinstance(value, bool)
+            ):
+                raise ConfigError(f"Must be of type {expected.__name__}", path + (key,))
+            result[key] = value
+        if "smtp_pass" in result and "smtp_pass_path" in result:
+            raise ConfigError(
+                "Set smtp_pass or smtp_pass_path, not both", path + ("smtp_pass",)
+            )
+        if "smtp_pass_path" in result:
+            result["smtp_pass"] = read_file(
+                result.pop("smtp_pass_path"), path + ("smtp_pass_path",)
+            ).strip()
+        if "notif_from" in result:
+            if "@" not in email.utils.parseaddr(result["notif_from"])[1]:
+                raise ConfigError("Invalid notif_from address", path + ("notif_from",))
+        return result
 
     def _add_hosts(
         self, server_name: str, hosts: Iterable[str], path: tuple[str, ...]

@@ -137,6 +137,20 @@ class Mailer:
 
         logger.info("Created Mailer for app_name %s", app_name)
 
+    def _app_name(self, server_name: str | None) -> str:
+        """Synaxis: the app name for mail from one of our server names, which
+        may set its own (`additional_server_names[].email.app_name`). A brand
+        asked for by the client (`self.app_name` is then not the configured
+        one) is kept."""
+        if (
+            server_name is not None
+            and self.app_name == self.hs.config.email.email_app_name
+        ):
+            return self.hs.config.multi_domain.email_overrides.get(server_name, {}).get(
+                "app_name", self.app_name
+            )
+        return self.app_name
+
     def _public_baseurl(self, server_name: str | None) -> str:
         """Synaxis: the public base URL of one of our server names (default primary)."""
         if server_name is None or not self.hs.is_mine_server_name(server_name):
@@ -179,7 +193,10 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.password_reset
-            % {"server_name": server_name or self.server_name, "app": self.app_name},
+            % {
+                "server_name": server_name or self.server_name,
+                "app": self._app_name(server_name),
+            },
             template_vars,
             server_name=server_name,
         )
@@ -220,7 +237,10 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.email_validation
-            % {"server_name": server_name or self.server_name, "app": self.app_name},
+            % {
+                "server_name": server_name or self.server_name,
+                "app": self._app_name(server_name),
+            },
             template_vars,
             server_name=server_name,
         )
@@ -242,7 +262,10 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.email_already_in_use
-            % {"server_name": server_name or self.server_name, "app": self.app_name},
+            % {
+                "server_name": server_name or self.server_name,
+                "app": self._app_name(server_name),
+            },
             {},
         )
 
@@ -283,7 +306,10 @@ class Mailer:
         await self.send_email(
             email_address,
             self.email_subjects.email_validation
-            % {"server_name": server_name or self.server_name, "app": self.app_name},
+            % {
+                "server_name": server_name or self.server_name,
+                "app": self._app_name(server_name),
+            },
             template_vars,
             server_name=server_name,
         )
@@ -411,8 +437,9 @@ class Mailer:
             server_name: Synaxis: which of our server names the mail is from;
                 defaults to the primary.
         """
+        app_name = self._app_name(server_name)
         template_vars: TemplateVars = {
-            "app_name": self.app_name,
+            "app_name": app_name,
             "server_name": server_name or self.hs.config.server.server_name,
         }
 
@@ -424,7 +451,7 @@ class Mailer:
         await self.send_email_handler.send_email(
             email_address=email_address,
             subject=subject,
-            app_name=self.app_name,
+            app_name=app_name,
             html=html_text,
             text=plain_text,
             # Include the List-Unsubscribe header which some clients render in the UI.
@@ -446,6 +473,7 @@ class Mailer:
                 if unsubscribe_link
                 else None
             ),
+            server_name=server_name,
         )
 
     async def _get_room_vars(

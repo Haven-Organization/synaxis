@@ -26,6 +26,7 @@ from synapse.push import Pusher, PusherConfig
 from synapse.push.emailpusher import EmailPusher
 from synapse.push.httppusher import HttpPusher
 from synapse.push.mailer import Mailer
+from synapse.types import get_domain_from_id
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -84,4 +85,8 @@ class PusherFactory:
             if isinstance(brand, str):
                 return brand
 
-        return self.config.email.email_app_name
+        # Synaxis: the app name of the user's own server name, if it sets one
+        # (`additional_server_names[].email.app_name`, MULTI_DOMAIN.md).
+        return self.config.multi_domain.email_overrides.get(
+            get_domain_from_id(pusher_config.user_name), {}
+        ).get("app_name", self.config.email.email_app_name)

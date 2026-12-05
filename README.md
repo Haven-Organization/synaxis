@@ -81,6 +81,14 @@ additional_server_names:
       enable_registration: true
       registration_requires_token: true
       enable_registration_without_verification: false
+    # Optional: send this name's mail through an account of its own. Any
+    # option left out keeps the value of the top-level `email` section.
+    email:
+      smtp_host: smtp.example.com
+      smtp_user: noreply@example.com
+      smtp_pass_path: /etc/synapse/example.com.smtp_pass
+      notif_from: "%(app)s <noreply@example.com>"
+      app_name: Example
 ```
 
 A missing signing key is generated with `--generate-keys`, as for the primary.
@@ -134,6 +142,14 @@ A misconfigured proxy is caught early instead of failing silently:
   `name` search containing `@` or `:` matches the whole user ID:
   `:example.com` lists that name's users, `@bob:example.com` finds one.
   Other searches match the localpart or display name, as in stock Synapse.
+- **Mail per name.** The top-level `email` section works as in stock Synapse
+  and is what the primary uses. An additional name may override `smtp_host`,
+  `smtp_port`, `smtp_user`, `smtp_pass` (or `smtp_pass_path`, a file holding
+  it), `require_transport_security`, `enable_tls`, `force_tls`, `tlsname`,
+  `notif_from` and `app_name`. Registration, password reset and
+  notification mails for its users are then sent through that account under
+  that name. Templates and client links (`client_base_url`,
+  `invite_client_location`) are shared.
 - **Registration options per name** are `enable_registration`,
   `registration_requires_token` and
   `enable_registration_without_verification`. Everything else about

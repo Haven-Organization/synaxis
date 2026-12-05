@@ -230,6 +230,13 @@ these rules so the call sites stay one-line changes.
   the registration flows are computed per name. Registration tokens stay one
   table: a token works on every name that asks for one. The startup check
   against open registration without verification runs for each name.
+- Mail: an `email` mapping in an `additional_server_names` entry overrides
+  the SMTP account, `notif_from` and `app_name` of the top-level `email`
+  section for that name (`smtp_pass_path` reads the password from a file).
+  `SendEmailHandler.send_email` takes the sending name; `Mailer` passes the
+  name it already uses for links, and email pushers take the app name of the
+  user's own name unless the client set a brand. Without overrides, mail is
+  sent exactly as in stock Synapse.
   `register_user` gains a `server_name` argument. That also fixes an admin-API
   trap: `PUT /_synapse/admin/v2/users/@x:example.com` would otherwise
   create `@x:example.org`.

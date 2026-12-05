@@ -24,7 +24,7 @@ import logging
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from io import BytesIO
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from twisted.internet.defer import Deferred
 from twisted.internet.endpoints import HostnameEndpoint
@@ -130,7 +130,32 @@ class SendEmailHandler:
         self._force_tls = hs.config.email.force_tls
         self._tlsname = hs.config.email.email_tlsname
 
+        # Synaxis: additional server names may send through an SMTP account of
+        # their own (`additional_server_names[].email`, MULTI_DOMAIN.md).
+        self._email_overrides = hs.config.multi_domain.email_overrides
+
         self._sendmail = _sendmail
+
+    def _smtp_settings(self, server_name: str | None) -> dict[str, Any]:
+        """Synaxis: the SMTP settings to send mail from `server_name` with."""
+        settings: dict[str, Any] = {
+            "notif_from": self._from,
+            "smtp_host": self._smtp_host,
+            "smtp_port": self._smtp_port,
+            "smtp_user": self._smtp_user,
+            "smtp_pass": self._smtp_pass,
+            "require_transport_security": self._require_transport_security,
+            "enable_tls": self._enable_tls,
+            "force_tls": self._force_tls,
+            "tlsname": self._tlsname,
+        }
+        overrides = self._email_overrides.get(server_name or "", {})
+        for key, value in overrides.items():
+            if key in ("smtp_user", "smtp_pass"):
+                value = value.encode("utf-8")
+            if key in settings:
+                settings[key] = value
+        return settings
 
     async def send_email(
         self,
@@ -140,10 +165,13 @@ class SendEmailHandler:
         html: str,
         text: str,
         additional_headers: dict[str, str] | None = None,
+        server_name: str | None = None,
     ) -> None:
         """Send a multipart email with the given information.
 
         Args:
+            server_name: Synaxis: which of our server names the mail is from, for
+                its own SMTP settings if it has any; defaults to the primary.
             email_address: The address to send the email to.
             subject: The email's subject.
             app_name: The app name to include in the From header.
@@ -151,10 +179,11 @@ class SendEmailHandler:
             text: The plain text content to include in the email.
             additional_headers: A map of additional headers to include.
         """
+        smtp = self._smtp_settings(server_name)
         try:
-            from_string = self._from % {"app": app_name}  # type: ignore[operator]
+            from_string = smtp["notif_from"] % {"app": app_name}
         except (KeyError, TypeError):
-            from_string = self._from
+            from_string = smtp["notif_from"]
 
         raw_from = email.utils.parseaddr(from_string)[1]
         raw_to = email.utils.parseaddr(email_address)[1]
@@ -197,16 +226,16 @@ class SendEmailHandler:
 
         await self._sendmail(
             self._reactor,
-            self._smtp_host,
-            self._smtp_port,
+            smtp["smtp_host"],
+            smtp["smtp_port"],
             raw_from,
             raw_to,
             multipart_msg.as_string().encode("utf8"),
-            username=self._smtp_user,
-            password=self._smtp_pass,
-            require_auth=self._smtp_user is not None,
-            require_tls=self._require_transport_security,
-            enable_tls=self._enable_tls,
-            force_tls=self._force_tls,
-            tlsname=self._tlsname,
+            username=smtp["smtp_user"],
+            password=smtp["smtp_pass"],
+            require_auth=smtp["smtp_user"] is not None,
+            require_tls=smtp["require_transport_security"],
+            enable_tls=smtp["enable_tls"],
+            force_tls=smtp["force_tls"],
+            tlsname=smtp["tlsname"],
         )

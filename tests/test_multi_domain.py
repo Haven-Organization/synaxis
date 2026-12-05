@@ -9,7 +9,7 @@
 
 import urllib.parse
 from typing import Callable
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import canonicaljson
 import signedjson.key
@@ -41,6 +41,7 @@ from synapse.http.matrixfederationclient import (
 )
 from synapse.logging.context import make_deferred_yieldable
 from synapse.push.mailer import Mailer
+from synapse.push.pusher import PusherFactory
 from synapse.rest import admin
 from synapse.rest.client import (
     delayed_events,
@@ -2033,3 +2034,141 @@ class MultiDomainAdminUserSearchTestCase(unittest.HomeserverTestCase):
             ),
         )
         self.assertEqual(self._search(SECOND.split(".")[0]), [])
+
+
+class MultiDomainEmailTestCase(unittest.HomeserverTestCase):
+    """An additional name may send mail through an SMTP account of its own."""
+
+    servlets = [register.register_servlets]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        pass_path = self.mktemp()
+        with open(pass_path, "w") as f:
+            f.write("second-pass\n")
+        config["public_baseurl"] = "https://test/"
+        config["email"] = {
+            "smtp_host": "smtp.primary.example",
+            "smtp_port": 465,
+            "smtp_user": "primary",
+            "smtp_pass": "primary-pass",
+            "force_tls": True,
+            "notif_from": "%(app)s <noreply@primary.example>",
+            "app_name": "Primary",
+        }
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key_path": key_path,
+                "email": {
+                    "smtp_host": "smtp.second.example",
+                    "smtp_user": "second",
+                    "smtp_pass_path": pass_path,
+                    "notif_from": "%(app)s <noreply@second.example>",
+                    "app_name": "Second",
+                },
+            }
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.sendmail = AsyncMock()
+        hs.get_send_email_handler()._sendmail = self.sendmail
+
+    def _sent(self) -> tuple[tuple, dict]:
+        self.assertEqual(self.sendmail.call_count, 1)
+        args, kwargs = self.sendmail.call_args
+        self.sendmail.reset_mock()
+        return args, kwargs
+
+    def test_smtp_account_per_name(self) -> None:
+        handler = self.hs.get_send_email_handler()
+        for server_name, host, user, password, sender in [
+            (None, "smtp.primary.example", b"primary", b"primary-pass", "primary"),
+            (PRIMARY, "smtp.primary.example", b"primary", b"primary-pass", "primary"),
+            (SECOND, "smtp.second.example", b"second", b"second-pass", "second"),
+        ]:
+            self.get_success(
+                handler.send_email(
+                    "user@example.com",
+                    "subject",
+                    "App",
+                    "<p>hi</p>",
+                    "hi",
+                    server_name=server_name,
+                )
+            )
+            args, kwargs = self._sent()
+            self.assertEqual(args[1:4], (host, 465, f"noreply@{sender}.example"))
+            self.assertEqual(kwargs["username"], user)
+            self.assertEqual(kwargs["password"], password)
+            # Options the name does not set come from the top-level section
+            self.assertTrue(kwargs["force_tls"])
+            self.assertIn(f"From: App <noreply@{sender}.example>", args[5].decode())
+
+    def test_registration_mail_from_the_requested_name(self) -> None:
+        for host, sender, app in [
+            (PRIMARY, "primary", "Primary"),
+            (SECOND, "second", "Second"),
+        ]:
+            channel = self.make_request(
+                "POST",
+                "/_matrix/client/v3/register/email/requestToken",
+                {
+                    "client_secret": "secret",
+                    "email": f"kim@{sender}.example",
+                    "send_attempt": 1,
+                },
+                shorthand=False,
+                custom_headers=[("Host", host)],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            args, kwargs = self._sent()
+            message = args[5].decode()
+            self.assertEqual(args[1], f"smtp.{sender}.example")
+            self.assertIn(f"From: {app} <noreply@{sender}.example>", message)
+
+    def test_notification_app_name_per_name(self) -> None:
+        factory = PusherFactory(self.hs)
+        for user_id, app in [
+            (f"@kim:{SECOND}", "Second"),
+            (f"@kim:{PRIMARY}", "Primary"),
+        ]:
+            config = Mock(user_name=user_id, data={})
+            self.assertEqual(factory._app_name_from_pusherdict(config), app)
+        # A brand the client asked for wins
+        config = Mock(user_name=f"@kim:{SECOND}", data={"brand": "Brand"})
+        self.assertEqual(factory._app_name_from_pusherdict(config), "Brand")
+
+    def test_options_are_checked(self) -> None:
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        for email_options in [
+            {"smtp_host": 1},
+            {"smtp_port": "465"},
+            {"smtp_port": True},
+            {"smtp_hots": "x"},
+            {"smtp_pass": "a", "smtp_pass_path": "/nonexistent"},
+            {"smtp_pass_path": "/nonexistent"},
+            {"notif_from": "not an address"},
+            ["smtp_host"],
+        ]:
+            config_dict = default_config(server_name=PRIMARY)
+            config_dict["additional_server_names"] = [
+                {
+                    "server_name": SECOND,
+                    "signing_key_path": key_path,
+                    "email": email_options,
+                }
+            ]
+            with self.assertRaises(ConfigError, msg=repr(email_options)):
+                HomeServerConfig().parse_config_dict(config_dict, "", "")
+
+    def test_single_name_is_stock(self) -> None:
+        """Without overrides nothing changes: the top-level section is used."""
+        config_dict = default_config(server_name=PRIMARY)
+        config = HomeServerConfig()
+        config.parse_config_dict(config_dict, "", "")
+        self.assertEqual(config.multi_domain.email_overrides, {})
