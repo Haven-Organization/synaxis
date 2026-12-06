@@ -499,6 +499,26 @@ produce no errors.
 - With only one server name configured, none of the deduplication runs.
 - Tests: `MultiDomainInboundCopiesTestCase` in `tests/test_multi_domain.py`.
 
+### Inbound requests answer as the name addressed
+
+A request addressed to one of our names gets what a server of that name alone
+would answer (`synapse/federation/transport/server/_base.py`):
+
+- **Room-scoped endpoints** (`/state`, `/state_ids`, `/backfill`,
+  `/timestamp_to_event`, `/event_auth`, `/get_missing_events`, MSC4370
+  `/extremities`, room complexity) are refused with the stock "not in room"
+  error unless the addressed name has a membership in the room
+  (`has_host_membership`, any membership in the current state, so a name
+  that left still answers). `/event` answers 404 for rooms the name never
+  was in; `/hierarchy` summarises only rooms the name is joined to.
+- **User- and alias-scoped endpoints** (`/query/profile`, `/query/directory`,
+  `/user/devices`, `/user/keys/query`, `/user/keys/claim`, MSC3720
+  `/query/account_status`) refuse users and aliases of our other names as
+  "not hosted on this homeserver". OpenID `/openid/userinfo` accepts only
+  tokens of users of the host's name.
+- Without a signed destination (unauthenticated requests), the addressed
+  name is the Host's.
+
 ### Phase 2: outbound identity
 
 - **Which name a request is made as.** `MatrixFederationHttpClient` signs

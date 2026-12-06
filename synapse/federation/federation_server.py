@@ -853,8 +853,17 @@ class FederationServer(FederationBase):
         )
 
     async def on_pdu_request(
-        self, origin: str, event_id: str
+        self, origin: str, event_id: str, destination: str | None = None
     ) -> tuple[int, JsonDict | str]:
+        # Synaxis: only from a room the name asked has been in; a server of its
+        # own would not know the event (see `SYNAXIS_REQUIRE_NAME_IN_ROOM`).
+        if destination is not None and len(self.hs.hostnames) > 1:
+            event = await self.store.get_event(event_id, allow_none=True)
+            if event is None or not await self.store.has_host_membership(
+                event.room_id, destination
+            ):
+                return 404, ""
+
         pdu = await self.handler.get_persisted_pdu(origin, event_id)
 
         if pdu:

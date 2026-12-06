@@ -201,7 +201,11 @@ class MultiDomainConfigTestCase(unittest.TestCase):
 
 
 class MultiDomainTestCase(unittest.FederatingHomeserverTestCase):
-    servlets = [admin.register_servlets, login.register_servlets]
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
 
     def create_resource_dict(self) -> dict[str, Resource]:
         resources = super().create_resource_dict()
@@ -349,9 +353,17 @@ class MultiDomainTestCase(unittest.FederatingHomeserverTestCase):
             signedjson.sign.verify_signed_json(body, name, get_verify_key(key))
 
     def _signed_request(
-        self, signed_for: str, host: str, destination_in_header: bool = True
+        self,
+        signed_for: str,
+        host: str,
+        destination_in_header: bool = True,
+        path: str | None = None,
     ) -> FakeChannel:
-        path = "/_matrix/federation/v1/query/profile?user_id=%40alice%3Atest"
+        if path is None:
+            # A profile query about the user alice of the name signed for
+            path = "/_matrix/federation/v1/query/profile?" + urllib.parse.urlencode(
+                {"user_id": f"@alice:{signed_for}"}
+            )
         description: JsonDict = {
             "method": "GET",
             "uri": path,
@@ -377,6 +389,11 @@ class MultiDomainTestCase(unittest.FederatingHomeserverTestCase):
 
     def test_inbound_request_verified_for_addressed_name(self) -> None:
         self.register_user("alice", "pass")
+        self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart="alice", server_name=SECOND
+            )
+        )
         # Signed for the second name, with the destination in the header. Before
         # Synaxis this failed: the signature was checked as if sent to the primary.
         channel = self._signed_request(SECOND, "matrix.second.example")
@@ -394,6 +411,86 @@ class MultiDomainTestCase(unittest.FederatingHomeserverTestCase):
         # Signed for a name that is not ours
         channel = self._signed_request("elsewhere.example", PRIMARY)
         self.assertEqual(channel.code, 401, channel.json_body)
+
+    def test_user_requests_only_for_the_name_asked(self) -> None:
+        """Queries about a user or alias of another of our names than the one
+        asked are refused as not hosted here."""
+        self.register_user("alice", "pass")
+        query = urllib.parse.urlencode({"user_id": f"@alice:{PRIMARY}"})
+        for path in (
+            f"/_matrix/federation/v1/query/profile?{query}",
+            f"/_matrix/federation/v1/user/devices/{urllib.parse.quote(f'@alice:{PRIMARY}')}",
+            "/_matrix/federation/v1/query/directory?"
+            + urllib.parse.urlencode({"room_alias": f"#hall:{PRIMARY}"}),
+        ):
+            channel = self._signed_request(SECOND, "matrix.second.example", path=path)
+            self.assertEqual(channel.code, 400, (path, channel.json_body))
+            self.assertIn("not hosted on this homeserver", channel.json_body["error"])
+        # Asked of its own name, the user is found
+        channel = self._signed_request(
+            PRIMARY, PRIMARY, path=f"/_matrix/federation/v1/query/profile?{query}"
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+
+    def test_openid_token_only_on_its_users_name(self) -> None:
+        user_id = self.register_user("alice", "pass")
+        self.get_success(
+            self.hs.get_datastores().main.insert_open_id_token(
+                "tok", self.clock.time_msec() + 60_000, user_id
+            )
+        )
+        for host, code in ((PRIMARY, 200), ("matrix.second.example", 401)):
+            channel = self.make_request(
+                "GET",
+                "/_matrix/federation/v1/openid/userinfo?access_token=tok",
+                shorthand=False,
+                custom_headers=[("Host", host)],
+            )
+            self.assertEqual(channel.code, code, (host, channel.json_body))
+
+    def test_room_requests_only_for_names_in_the_room(self) -> None:
+        """Room-scoped federation requests sent to a name that has never been
+        in the room get what a server of its own would answer."""
+        self.register_user("alice", "pass")
+        tok = self.login("alice", "pass")
+        room_id = self.helper.create_room_as(
+            f"@alice:{PRIMARY}",
+            is_public=True,
+            tok=tok,
+            extra_content={
+                "initial_state": [
+                    {
+                        "type": "m.room.history_visibility",
+                        "state_key": "",
+                        "content": {"history_visibility": "world_readable"},
+                    }
+                ]
+            },
+        )
+        event_id = self.helper.send(room_id, "hi", tok=tok)["event_id"]
+        store = self.hs.get_datastores().main
+        self.assertTrue(self.get_success(store.has_host_membership(room_id, PRIMARY)))
+        self.assertFalse(self.get_success(store.has_host_membership(room_id, SECOND)))
+
+        for path, primary_code, second_code in (
+            (f"/_matrix/federation/unstable/rooms/{room_id}/complexity", 200, 404),
+            (f"/_matrix/federation/v1/hierarchy/{room_id}", 200, 404),
+            # Stock refuses a server that is not in the room; the name that
+            # never was answers as if it did not know the event
+            (f"/_matrix/federation/v1/event/{event_id}", 403, 404),
+            # The requesting server is in neither name's view of the room
+            (
+                f"/_matrix/federation/v1/state_ids/{room_id}?event_id={event_id}",
+                403,
+                403,
+            ),
+        ):
+            for name, host, code in (
+                (PRIMARY, PRIMARY, primary_code),
+                (SECOND, "matrix.second.example", second_code),
+            ):
+                channel = self._signed_request(name, host, path=path)
+                self.assertEqual(channel.code, code, (path, name, channel.result))
 
 
 class MultiDomainWellKnownTestCase(unittest.HomeserverTestCase):

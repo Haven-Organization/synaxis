@@ -420,6 +420,7 @@ class RoomSummaryHandler:
         origin: str,
         requested_room_id: str,
         suggested_only: bool,
+        destination: str | None = None,
     ) -> JsonDict:
         """
         Implementation of the room hierarchy Federation API.
@@ -433,10 +434,19 @@ class RoomSummaryHandler:
             requested_room_id: The room ID to start the hierarchy at (the "root" room).
             suggested_only: whether we should only return children with the "suggested"
                 flag set.
+            destination: Synaxis: which of our names the request is addressed
+                to. Only rooms that name is joined to are summarised, as a
+                server of its own would; None means any of our names.
 
         Returns:
             The JSON hierarchy dictionary.
         """
+        hostnames = self._hostnames
+        if destination is not None and len(self._hostnames) > 1:
+            hostnames = [destination]
+            if not await self._store.is_host_joined(requested_room_id, destination):
+                raise SynapseError(404, "Unknown room: %s" % (requested_room_id,))
+
         root_room_entry = await self._summarize_local_room(
             None, origin, requested_room_id, suggested_only
         )
@@ -455,7 +465,7 @@ class RoomSummaryHandler:
             room_id = child_room.get("state_key")
             assert isinstance(room_id, str)
             # If the room is unknown, skip it.
-            if not await self._store.is_any_host_joined(room_id, self._hostnames):
+            if not await self._store.is_any_host_joined(room_id, hostnames):
                 continue
 
             room_entry = await self._summarize_local_room(

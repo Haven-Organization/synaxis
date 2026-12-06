@@ -43,7 +43,7 @@ from synapse.http.servlet import (
     parse_integer_from_args,
     parse_string_from_args,
 )
-from synapse.types import JsonDict, ThirdPartyInstanceID
+from synapse.types import JsonDict, ThirdPartyInstanceID, get_domain_from_id
 from synapse.util.ratelimitutils import FederationRateLimiter
 
 if TYPE_CHECKING:
@@ -242,6 +242,7 @@ class OpenIdUserInfo(BaseFederationServlet):
     CATEGORY = "Federation requests"
 
     REQUIRE_AUTH = False
+    SYNAXIS_PASS_DESTINATION = True
 
     def __init__(
         self,
@@ -258,6 +259,7 @@ class OpenIdUserInfo(BaseFederationServlet):
         origin: str | None,
         content: Literal[None],
         query: dict[bytes, list[bytes]],
+        destination: str,
     ) -> tuple[int, JsonDict]:
         token = parse_string_from_args(query, "access_token")
         if token is None:
@@ -267,6 +269,15 @@ class OpenIdUserInfo(BaseFederationServlet):
             )
 
         user_id = await self.handler.on_openid_userinfo(token)
+
+        # Synaxis: a token answers only on its user's own name's host, as a
+        # server of its own would know no other name's tokens.
+        if (
+            user_id is not None
+            and len(self.hs.hostnames) > 1
+            and get_domain_from_id(user_id) != destination
+        ):
+            user_id = None
 
         if user_id is None:
             return (

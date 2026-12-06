@@ -1202,6 +1202,29 @@ class RoomMemberWorkerStore(EventsWorkerStore, CacheInvalidationWorkerStore):
         return False
 
     @cached(max_entries=10000)
+    async def has_host_membership(self, room_id: str, host: str) -> bool:
+        """Synaxis: whether any user of `host` has a membership in the room's
+        current state, whatever it is (joined, invited, left, banned...).
+
+        Used to answer room-scoped federation requests addressed to one of our
+        names only if that name has been in the room, as a server of its own
+        would.
+        """
+        if "%" in host or "_" in host:
+            raise Exception("Invalid host name")
+        rows = await self.db_pool.execute(
+            "has_host_membership",
+            """
+            SELECT state_key FROM current_state_events
+            WHERE type = 'm.room.member' AND room_id = ? AND state_key LIKE ?
+            LIMIT 1
+            """,
+            room_id,
+            "%:" + host,
+        )
+        return bool(rows) and get_domain_from_id(rows[0][0]) == host
+
+    @cached(max_entries=10000)
     async def is_host_invited(self, room_id: str, host: str) -> bool:
         return await self._check_host_room_membership(room_id, host, Membership.INVITE)
 

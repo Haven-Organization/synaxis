@@ -24,7 +24,7 @@ import logging
 import re
 import time
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, cast
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Iterable, cast
 
 from synapse.api.errors import Codes, FederationDeniedError, SynapseError
 from synapse.api.urls import FEDERATION_V1_PREFIX
@@ -231,6 +231,20 @@ def _parse_auth_header(header_bytes: bytes) -> tuple[str, str, str, str | None]:
         )
 
 
+def _check_addressed(hs: "HomeServer", destination: str, addressed: Any) -> None:
+    """Synaxis: refuse a user ID or alias on another of our names than
+    `destination`, with the error stock Synapse gives for one it does not host.
+    """
+    if not isinstance(addressed, str) or ":" not in addressed:
+        return
+    domain = addressed.split(":", 1)[1]
+    if domain == destination or not hs.is_mine_server_name(domain):
+        return
+    if addressed.startswith("#"):
+        raise SynapseError(400, "Room Alias is not hosted on this homeserver")
+    raise SynapseError(400, "User is not hosted on this homeserver")
+
+
 class BaseFederationServlet:
     """Abstract base class for federation servlet classes.
 
@@ -276,6 +290,21 @@ class BaseFederationServlet:
     PREFIX = FEDERATION_V1_PREFIX  # Allows specifying the API version
 
     RATELIMIT = True  # Whether to rate limit requests or not
+
+    # Synaxis: for room-scoped servlets (a `room_id` path argument), the error
+    # to answer with when the name the request is addressed to has no
+    # membership in the room: what a server of its own would answer, since it
+    # would know nothing of the room. None answers whichever name is asked.
+    SYNAXIS_REQUIRE_NAME_IN_ROOM: Callable[[], SynapseError] | None = None
+
+    # Synaxis: for servlets about particular users or aliases, a function of
+    # (path kwargs, content, query) giving the user IDs and aliases asked
+    # about. Those on another of our names than the one the request is
+    # addressed to are refused as not hosted here, as a server of its own
+    # would refuse them.
+    SYNAXIS_ADDRESSED_IDS: (
+        Callable[[dict[str, str], JsonDict | None, Any], Iterable[str]] | None
+    ) = None
 
     def __init__(
         self,
@@ -356,12 +385,27 @@ class BaseFederationServlet:
                     "incoming-federation-request",
                 )
 
-            # Synaxis: servlets that need to know which of our server names the
-            # request was addressed to opt in with this flag (MULTI_DOMAIN.md).
+            # Synaxis: which of our server names the request is addressed to: its
+            # signed destination, else (unauthenticated) the host it was sent to.
+            destination = (
+                request.federation_destination
+                or self.hs.get_server_name_for_request(request)
+            )
+            # Servlets that need to know opt in with this flag (MULTI_DOMAIN.md).
             if getattr(self, "SYNAXIS_PASS_DESTINATION", False):
-                kwargs["destination"] = (
-                    request.federation_destination or self.server_name
-                )
+                kwargs["destination"] = destination
+            if len(self.hs.hostnames) > 1:
+                if self.SYNAXIS_REQUIRE_NAME_IN_ROOM is not None:
+                    store = self.hs.get_datastores().main
+                    if not await store.has_host_membership(
+                        kwargs["room_id"], destination
+                    ):
+                        raise self.SYNAXIS_REQUIRE_NAME_IN_ROOM()
+                if self.SYNAXIS_ADDRESSED_IDS is not None:
+                    for addressed in self.SYNAXIS_ADDRESSED_IDS(
+                        kwargs, content, request.args
+                    ):
+                        _check_addressed(self.hs, destination, addressed)
 
             try:
                 with scope:

@@ -29,7 +29,7 @@ from typing import (
 )
 
 from synapse.api.constants import Direction, EduTypes, StateDag
-from synapse.api.errors import Codes, SynapseError
+from synapse.api.errors import AuthError, Codes, SynapseError
 from synapse.api.room_versions import RoomVersions
 from synapse.api.urls import FEDERATION_UNSTABLE_PREFIX, FEDERATION_V2_PREFIX
 from synapse.federation.transport.server._base import (
@@ -153,6 +153,7 @@ class FederationSendServlet(BaseFederationServerServlet):
 class FederationEventServlet(BaseFederationServerServlet):
     PATH = "/event/(?P<event_id>[^/]*)/?"
     CATEGORY = "Federation requests"
+    SYNAXIS_PASS_DESTINATION = True
 
     # This is when someone asks for a data item for a given server data_id pair.
     async def on_GET(
@@ -161,12 +162,16 @@ class FederationEventServlet(BaseFederationServerServlet):
         content: Literal[None],
         query: dict[bytes, list[bytes]],
         event_id: str,
+        destination: str,
     ) -> tuple[int, JsonDict | str]:
-        return await self.handler.on_pdu_request(origin, event_id)
+        return await self.handler.on_pdu_request(origin, event_id, destination)
 
 
 class FederationStateV1Servlet(BaseFederationServerServlet):
     PATH = "/state/(?P<room_id>[^/]*)/?"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: AuthError(403, "Host not in room.")
+    )
     CATEGORY = "Federation requests"
 
     # This is when someone asks for all data for a given room.
@@ -186,6 +191,9 @@ class FederationStateV1Servlet(BaseFederationServerServlet):
 
 class FederationStateIdsServlet(BaseFederationServerServlet):
     PATH = "/state_ids/(?P<room_id>[^/]*)/?"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: AuthError(403, "Host not in room.")
+    )
     CATEGORY = "Federation requests"
 
     async def on_GET(
@@ -204,6 +212,9 @@ class FederationStateIdsServlet(BaseFederationServerServlet):
 
 class FederationBackfillServlet(BaseFederationServerServlet):
     PATH = "/backfill/(?P<room_id>[^/]*)/?"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: AuthError(403, "Host not in room.")
+    )
     CATEGORY = "Federation requests"
 
     async def on_GET(
@@ -243,6 +254,9 @@ class FederationTimestampLookupServlet(BaseFederationServerServlet):
     """
 
     PATH = "/timestamp_to_event/(?P<room_id>[^/]*)/?"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: AuthError(403, "Host not in room.")
+    )
     CATEGORY = "Federation requests"
 
     async def on_GET(
@@ -265,6 +279,13 @@ class FederationTimestampLookupServlet(BaseFederationServerServlet):
 
 class FederationQueryServlet(BaseFederationServerServlet):
     PATH = "/query/(?P<query_type>[^/]*)"
+    SYNAXIS_ADDRESSED_IDS = staticmethod(
+        lambda kwargs, content, query: [
+            v[0].decode("utf-8", "replace")
+            for k, v in query.items()
+            if k in (b"user_id", b"room_alias") and v
+        ]
+    )
     CATEGORY = "Federation requests"
 
     # This is when we receive a server-server Query
@@ -283,6 +304,9 @@ class FederationQueryServlet(BaseFederationServerServlet):
 class FederationUnstableGetExtremitiesServlet(BaseFederationServerServlet):
     PREFIX = FEDERATION_UNSTABLE_PREFIX + "/org.matrix.msc4370"
     PATH = "/extremities/(?P<room_id>[^/]*)"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: AuthError(403, "Host not in room.")
+    )
     CATEGORY = "Federation requests"
 
     async def on_GET(
@@ -423,6 +447,9 @@ class FederationV1SendKnockServlet(BaseFederationServerServlet):
 
 class FederationEventAuthServlet(BaseFederationServerServlet):
     PATH = "/event_auth/(?P<room_id>[^/]*)/(?P<event_id>[^/]*)"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: AuthError(403, "Host not in room.")
+    )
     CATEGORY = "Federation requests"
 
     async def on_GET(
@@ -565,6 +592,9 @@ class FederationThirdPartyInviteExchangeServlet(BaseFederationServerServlet):
 
 class FederationClientKeysQueryServlet(BaseFederationServerServlet):
     PATH = "/user/keys/query"
+    SYNAXIS_ADDRESSED_IDS = staticmethod(
+        lambda kwargs, content, query: list((content or {}).get("device_keys", {}))
+    )
     CATEGORY = "Federation requests"
 
     async def on_POST(
@@ -575,6 +605,9 @@ class FederationClientKeysQueryServlet(BaseFederationServerServlet):
 
 class FederationUserDevicesQueryServlet(BaseFederationServerServlet):
     PATH = "/user/devices/(?P<user_id>[^/]*)"
+    SYNAXIS_ADDRESSED_IDS = staticmethod(
+        lambda kwargs, content, query: [kwargs["user_id"]]
+    )
     CATEGORY = "Federation requests"
 
     async def on_GET(
@@ -589,6 +622,9 @@ class FederationUserDevicesQueryServlet(BaseFederationServerServlet):
 
 class FederationClientKeysClaimServlet(BaseFederationServerServlet):
     PATH = "/user/keys/claim"
+    SYNAXIS_ADDRESSED_IDS = staticmethod(
+        lambda kwargs, content, query: list((content or {}).get("one_time_keys", {}))
+    )
     CATEGORY = "Federation requests"
 
     async def on_POST(
@@ -615,6 +651,9 @@ class FederationUnstableClientKeysClaimServlet(BaseFederationServerServlet):
 
     PREFIX = FEDERATION_UNSTABLE_PREFIX
     PATH = "/user/keys/claim"
+    SYNAXIS_ADDRESSED_IDS = staticmethod(
+        lambda kwargs, content, query: list((content or {}).get("one_time_keys", {}))
+    )
     CATEGORY = "Federation requests"
 
     async def on_POST(
@@ -636,6 +675,9 @@ class FederationUnstableClientKeysClaimServlet(BaseFederationServerServlet):
 
 class FederationGetMissingEventsServlet(BaseFederationServerServlet):
     PATH = "/get_missing_events/(?P<room_id>[^/]*)"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: AuthError(403, "Host not in room.")
+    )
     CATEGORY = "Federation requests"
 
     async def on_POST(
@@ -722,6 +764,7 @@ class FederationVersionServlet(BaseFederationServlet):
 class FederationRoomHierarchyServlet(BaseFederationServlet):
     PATH = "/hierarchy/(?P<room_id>[^/]*)"
     CATEGORY = "Federation requests"
+    SYNAXIS_PASS_DESTINATION = True
 
     def __init__(
         self,
@@ -739,10 +782,11 @@ class FederationRoomHierarchyServlet(BaseFederationServlet):
         content: Literal[None],
         query: Mapping[bytes, Sequence[bytes]],
         room_id: str,
+        destination: str,
     ) -> tuple[int, JsonDict]:
         suggested_only = parse_boolean_from_args(query, "suggested_only", default=False)
         return 200, await self.handler.get_federation_hierarchy(
-            origin, room_id, suggested_only
+            origin, room_id, suggested_only, destination=destination
         )
 
 
@@ -753,6 +797,9 @@ class RoomComplexityServlet(BaseFederationServlet):
     """
 
     PATH = "/rooms/(?P<room_id>[^/]*)/complexity"
+    SYNAXIS_REQUIRE_NAME_IN_ROOM = staticmethod(
+        lambda: SynapseError(404, "Room not found", errcode=Codes.INVALID_PARAM)
+    )
     PREFIX = FEDERATION_UNSTABLE_PREFIX
     CATEGORY = "Federation requests (unstable)"
 
@@ -786,6 +833,9 @@ class RoomComplexityServlet(BaseFederationServlet):
 
 class FederationAccountStatusServlet(BaseFederationServerServlet):
     PATH = "/query/account_status"
+    SYNAXIS_ADDRESSED_IDS = staticmethod(
+        lambda kwargs, content, query: list((content or {}).get("user_ids", []))
+    )
     PREFIX = FEDERATION_UNSTABLE_PREFIX + "/org.matrix.msc3720"
 
     def __init__(
