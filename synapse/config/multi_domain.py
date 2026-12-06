@@ -14,6 +14,7 @@ homeserver for, each with its own signing key and public base URL. See
 """
 
 import email.utils
+import hashlib
 import os
 import urllib.parse
 from typing import TYPE_CHECKING, Any, Iterable
@@ -250,6 +251,20 @@ class MultiDomainConfig(Config):
         # the email section is read after this one, so they are merged where
         # they are used (`SendEmailHandler`, `Mailer`).
         self.email_overrides: dict[str, dict[str, Any]] = email_overrides
+        # Added to the device-list stream IDs sent over federation for each
+        # name's users (`m.device_list_update` EDUs and `/user/devices`). The
+        # stream is shared by all names; without an offset, a server watching
+        # two of our names would see one sequence interleaved between them.
+        # The primary keeps its IDs as in stock Synapse; the offsets of the
+        # others are fixed by their names, so they survive restarts.
+        self.device_list_stream_offsets: dict[str, int] = {
+            primary: 0,
+            **{
+                n: 1_000_000_000
+                + int.from_bytes(hashlib.sha256(n.encode()).digest()[:4], "big") * 1000
+                for n in self.additional_server_names
+            },
+        }
         self.public_baseurls: dict[str, str] = {
             primary: self.root.server.public_baseurl,
             **{n: a.public_baseurl for n, a in self.additional_server_names.items()},

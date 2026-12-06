@@ -57,6 +57,7 @@ from synapse.types import (
     JsonMapping,
     MultiWriterStreamToken,
     StrCollection,
+    get_domain_from_id,
     get_verify_key_from_cross_signing_key,
 )
 from synapse.util.caches.descriptors import cached, cachedList
@@ -846,12 +847,15 @@ class DeviceWorkerStore(RoomMemberWorkerStore, EndToEndKeyWorkerStore):
         )
 
         results = []
+        offsets = self.hs.config.multi_domain.device_list_stream_offsets
         for user_id, user_devices in devices.items():
             # The prev_id for the first row is always the last row before
             # `from_stream_id`
             prev_id = await self._get_last_device_update_for_remote_user(
                 destination, user_id, from_stream_id
             )
+            # Synaxis: each name's IDs are offset (`device_list_stream_offsets`)
+            offset = offsets[get_domain_from_id(user_id)]
 
             # make sure we go through the devices in stream order
             device_ids = sorted(
@@ -865,8 +869,8 @@ class DeviceWorkerStore(RoomMemberWorkerStore, EndToEndKeyWorkerStore):
                 result = {
                     "user_id": user_id,
                     "device_id": device_id,
-                    "prev_id": [prev_id] if prev_id else [],
-                    "stream_id": stream_id,
+                    "prev_id": [prev_id + offset] if prev_id else [],
+                    "stream_id": stream_id + offset,
                 }
 
                 if opentracing_context != "{}":

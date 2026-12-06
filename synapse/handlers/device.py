@@ -850,6 +850,11 @@ class DeviceHandler:
 
             # TODO Handle cross-signing keys.
 
+        # Synaxis: each name's IDs are offset (`device_list_stream_offsets`)
+        stream_id += self.hs.config.multi_domain.device_list_stream_offsets[
+            get_domain_from_id(user_id)
+        ]
+
         return {
             "user_id": user_id,
             "stream_id": stream_id,

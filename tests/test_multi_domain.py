@@ -2407,3 +2407,64 @@ class MultiDomainRoomDirectoryTestCase(unittest.HomeserverTestCase):
         )
         self.assertEqual(self._list(self.toks[PRIMARY]), everything)
         self.assertEqual(self._list(self.toks[SECOND]), everything)
+
+
+class MultiDomainDeviceListStreamTestCase(unittest.HomeserverTestCase):
+    """Device-list stream IDs sent over federation are offset per name, so a
+    remote does not see one sequence shared by two of our names."""
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        config["federation_sender_instances"] = ["master"]
+        return config
+
+    def test_offsets(self) -> None:
+        store = self.hs.get_datastores().main
+        offsets = self.hs.config.multi_domain.device_list_stream_offsets
+        self.assertEqual(offsets[PRIMARY], 0)
+        self.assertGreaterEqual(offsets[SECOND], 1_000_000_000)
+
+        users = {name: f"@alice:{name}" for name in (PRIMARY, SECOND)}
+        raw: dict[str, int] = {}
+        for name, user_id in users.items():
+            for device_id in ("D1", "D2"):
+                self.get_success(store.store_device(user_id, device_id, None))
+                raw[name] = self.get_success(
+                    store.add_device_change_to_streams(user_id, [device_id], ["!r:x"])
+                )
+                self.get_success(
+                    store.add_device_list_outbound_pokes(
+                        user_id=user_id,
+                        device_id=device_id,
+                        room_id="!r:x",
+                        hosts=["remote.example"],
+                        context={},
+                    )
+                )
+
+        _, edus = self.get_success(
+            store.get_device_updates_by_remote("remote.example", 0, 100)
+        )
+        sent: dict[str, list[tuple[int, list[int]]]] = {}
+        for edu_type, edu in edus:
+            if edu_type == "m.device_list_update":
+                sent.setdefault(edu["user_id"], []).append(
+                    (edu["stream_id"], edu["prev_id"])
+                )
+        for name, user_id in users.items():
+            (first, _), (second, prev) = sent[user_id]
+            # Offset, and still a consistent chain for the remote
+            self.assertEqual(prev, [first])
+            self.assertLess(0, second - offsets[name])
+            self.assertLess(second - offsets[name], 100)
+
+        handler = self.hs.get_device_handler()
+        for name, user_id in users.items():
+            result = self.get_success(handler.on_federation_query_user_devices(user_id))
+            self.assertLess(0, result["stream_id"] - offsets[name])
+            self.assertLess(result["stream_id"] - offsets[name], 100)
