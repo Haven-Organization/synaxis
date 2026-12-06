@@ -247,6 +247,26 @@ class MultiDomainConfig(Config):
             )
         self.report_as_synapse: bool = as_synapse
 
+        # Settings that let users of different names see each other's things
+        # again, each off by default (MULTI_DOMAIN.md "Separation between names").
+        def flag(key: str) -> bool:
+            value = config.get(key, False)
+            if not isinstance(value, bool):
+                raise ConfigError("Must be true or false", (key,))
+            return value
+
+        # Serve media under any of our names, whoever uploaded it.
+        self.shared_media = flag("additional_server_names_shared_media")
+        # Profiles, profile updates in sync and device names of other names'
+        # users, as for users of one's own name.
+        self.shared_profiles = flag("additional_server_names_shared_profiles")
+        # Let users create and delete aliases on any of our names.
+        self.aliases_on_any_name = flag("additional_server_names_aliases_on_any_name")
+        # Previews (peeking) and reports of rooms only other names are in.
+        self.shared_room_previews = flag(
+            "additional_server_names_shared_room_previews"
+        )
+
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(
             [primary, *self.additional_server_names]

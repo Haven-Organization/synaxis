@@ -186,6 +186,7 @@ class ThumbnailResource(RestServlet):
                     max_timeout_ms,
                     False,
                     animated=animated,
+                    server_name=server_name,
                 )
             else:
                 await self.thumbnailer.respond_local_thumbnail(
@@ -197,6 +198,7 @@ class ThumbnailResource(RestServlet):
                     m_type,
                     max_timeout_ms,
                     False,
+                    server_name=server_name,
                 )
             self.media_repo.mark_recently_accessed(None, media_id)
         else:
@@ -310,6 +312,7 @@ class DownloadResource(RestServlet):
                 file_name,
                 max_timeout_ms,
                 bypass_quarantine=bypass_quarantine,
+                server_name=server_name,
             )
         else:
             ip_address = request.getClientAddress().host

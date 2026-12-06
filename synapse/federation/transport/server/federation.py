@@ -874,6 +874,7 @@ class FederationMediaDownloadServlet(BaseFederationServerServlet):
     """
 
     PATH = "/media/download/(?P<media_id>[^/]*)"
+    SYNAXIS_PASS_DESTINATION = True
     RATELIMIT = True
 
     def __init__(
@@ -892,13 +893,19 @@ class FederationMediaDownloadServlet(BaseFederationServerServlet):
         content: Literal[None],
         request: SynapseRequest,
         media_id: str,
+        destination: str,
     ) -> None:
         max_timeout_ms = parse_integer(
             request, "timeout_ms", default=DEFAULT_MAX_TIMEOUT_MS
         )
         max_timeout_ms = min(max_timeout_ms, MAXIMUM_ALLOWED_MAX_TIMEOUT_MS)
         await self.media_repo.get_local_media(
-            request, media_id, None, max_timeout_ms, federation=True
+            request,
+            media_id,
+            None,
+            max_timeout_ms,
+            federation=True,
+            server_name=destination,
         )
 
 
@@ -910,6 +917,7 @@ class FederationMediaThumbnailServlet(BaseFederationServerServlet):
     """
 
     PATH = "/media/thumbnail/(?P<media_id>[^/]*)"
+    SYNAXIS_PASS_DESTINATION = True
     RATELIMIT = True
 
     def __init__(
@@ -932,6 +940,7 @@ class FederationMediaThumbnailServlet(BaseFederationServerServlet):
         content: Literal[None],
         request: SynapseRequest,
         media_id: str,
+        destination: str,
     ) -> None:
         width = parse_integer(request, "width", required=True)
         height = parse_integer(request, "height", required=True)
@@ -955,10 +964,19 @@ class FederationMediaThumbnailServlet(BaseFederationServerServlet):
                 max_timeout_ms,
                 True,
                 animated=animated,
+                server_name=destination,
             )
         else:
             await self.thumbnail_provider.respond_local_thumbnail(
-                request, media_id, width, height, method, m_type, max_timeout_ms, True
+                request,
+                media_id,
+                width,
+                height,
+                method,
+                m_type,
+                max_timeout_ms,
+                True,
+                server_name=destination,
             )
         self.media_repo.mark_recently_accessed(None, media_id)
 

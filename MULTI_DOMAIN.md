@@ -271,9 +271,12 @@ these rules so the call sites stay one-line changes.
 - `home_server` in register and login responses, OpenID `matrix_server_name`,
   and `/.well-known/matrix/{client,server}` follow the user's or Host's name.
 - Media uploaded by a user gets an mxc URI with that user's domain.
-  `local_media_repository` has no origin column, so `mxc://example.org/X` and
-  `mxc://example.com/X` resolve to the same file. That is harmless, and it
-  is the reason media is never duplicated.
+  `local_media_repository` has no origin column; `get_local_media_info`
+  serves a file only under its uploader's name (from `user_id`), for client
+  and federation downloads and thumbnails alike. Media without an uploader
+  and URL preview media (`url_cache`) are served under any name.
+  `additional_server_names_shared_media: true` serves every file under
+  every name.
 - Unsupported on additional names at first, refused with a clear error: SSO,
   OIDC, SAML and CAS logins (their callback URLs are tied to one public base
   URL).

@@ -175,6 +175,11 @@ A misconfigured proxy is caught early instead of failing silently:
   names, two names reporting it hint that they share a deployment; set
   `additional_server_names_report_as_synapse: true` to report stock Synapse
   and the upstream version instead.
+- **Media per name.** Media is served only under the name of the user who
+  uploaded it (`mxc://<that name>/...`), to clients and to other servers,
+  as on a separate server. URL preview images, shared by all names, are
+  served under any. Set `additional_server_names_shared_media: true` to
+  serve every file under every name.
 - **A public room directory per name.** Each name lists its own rooms, to
   its users, to visitors of its host and to other servers, so comparing two
   names' directories does not reveal that they share a deployment. A room

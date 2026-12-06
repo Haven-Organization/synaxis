@@ -76,7 +76,7 @@ from synapse.media.thumbnailer import (
 )
 from synapse.media.url_previewer import UrlPreviewer
 from synapse.storage.databases.main.media_repository import LocalMedia, RemoteMedia
-from synapse.types import UserID
+from synapse.types import UserID, get_domain_from_id
 from synapse.util.async_helpers import Linearizer
 from synapse.util.duration import Duration
 from synapse.util.retryutils import NotRetryingDestination
@@ -499,6 +499,7 @@ class MediaRepository:
         media_id: str,
         max_timeout_ms: int,
         bypass_quarantine: bool = False,
+        server_name: str | None = None,
     ) -> LocalMedia | None:
         """Gets the info dictionary for given local media ID. If the media has
         not been uploaded yet, this function will wait up to ``max_timeout_ms``
@@ -511,6 +512,12 @@ class MediaRepository:
             max_timeout_ms: the maximum number of milliseconds to wait for the
                 media to be uploaded.
             bypass_quarantine: whether to bypass quarantine checks
+            server_name: Synaxis: which of our names the media was asked for
+                under (`mxc://<server_name>/<media_id>`, or the destination of a
+                federation request). Media uploaded by a user of another of our
+                names is unknown there, as on a server of its own. URL preview
+                media (shared by all names) and media without a recorded
+                uploader are served under any name.
 
         Returns:
             Either the info dictionary for the given local media ID or
@@ -530,6 +537,19 @@ class MediaRepository:
                 logger.info("Media %s is quarantined", media_id)
                 respond_404(request)
                 return None
+
+            if (
+                server_name is not None
+                and media_info.user_id
+                and not media_info.url_cache
+                and len(self.hs.hostnames) > 1
+                and not self.hs.config.multi_domain.shared_media
+            ):
+                owner = get_domain_from_id(media_info.user_id)
+                if owner != server_name and self.hs.is_mine_server_name(owner):
+                    logger.info("Media %s is not on %s", media_id, server_name)
+                    respond_404(request)
+                    return None
 
             # The file has been uploaded, so stop looping
             if media_info.media_length is not None:
@@ -561,6 +581,7 @@ class MediaRepository:
         allow_authenticated: bool = True,
         federation: bool = False,
         bypass_quarantine: bool = False,
+        server_name: str | None = None,
     ) -> None:
         """Responds to requests for local media, if exists, or returns 404.
 
@@ -580,7 +601,11 @@ class MediaRepository:
             Resolves once a response has successfully been written to request
         """
         media_info = await self.get_local_media_info(
-            request, media_id, max_timeout_ms, bypass_quarantine=bypass_quarantine
+            request,
+            media_id,
+            max_timeout_ms,
+            bypass_quarantine=bypass_quarantine,
+            server_name=server_name,
         )
         if not media_info:
             return

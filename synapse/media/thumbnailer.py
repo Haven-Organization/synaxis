@@ -419,9 +419,10 @@ class ThumbnailProvider:
         max_timeout_ms: int,
         for_federation: bool,
         allow_authenticated: bool = True,
+        server_name: str | None = None,
     ) -> None:
         media_info = await self.media_repo.get_local_media_info(
-            request, media_id, max_timeout_ms
+            request, media_id, max_timeout_ms, server_name=server_name
         )
         if not media_info:
             return
@@ -465,9 +466,10 @@ class ThumbnailProvider:
         for_federation: bool,
         allow_authenticated: bool = True,
         animated: bool = False,
+        server_name: str | None = None,
     ) -> None:
         media_info = await self.media_repo.get_local_media_info(
-            request, media_id, max_timeout_ms
+            request, media_id, max_timeout_ms, server_name=server_name
         )
         if not media_info:
             return

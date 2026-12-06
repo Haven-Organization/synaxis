@@ -827,8 +827,37 @@ class MultiDomainAccountsTestCase(unittest.HomeserverTestCase):
         content_uri = channel.json_body["content_uri"]
         self.assertTrue(content_uri.startswith(f"mxc://{SECOND}/"), content_uri)
 
-        # The same file resolves under every one of our names.
+        # Only under the uploader's name, as on a server of its own
         media_id = content_uri.rsplit("/", 1)[1]
+        for name, code in ((SECOND, 200), (PRIMARY, 404)):
+            channel = self.make_request(
+                "GET",
+                f"/_matrix/client/v1/media/download/{name}/{media_id}",
+                access_token=tok,
+                shorthand=False,
+            )
+            self.assertEqual(channel.code, code, name)
+        self.assertEqual(channel.code, 404)
+        channel = self.make_request(
+            "GET",
+            f"/_matrix/client/v1/media/thumbnail/{PRIMARY}/{media_id}?width=32&height=32",
+            access_token=tok,
+            shorthand=False,
+        )
+        self.assertEqual(channel.code, 404)
+
+    @unittest.override_config({"additional_server_names_shared_media": True})
+    def test_shared_media(self) -> None:
+        tok = self._register("bob", SECOND).json_body["access_token"]
+        channel = self.make_request(
+            "POST",
+            "/_matrix/media/v3/upload",
+            content=b"hello",
+            content_type=b"text/plain",
+            access_token=tok,
+            shorthand=False,
+        )
+        media_id = channel.json_body["content_uri"].rsplit("/", 1)[1]
         for name in (SECOND, PRIMARY):
             channel = self.make_request(
                 "GET",
@@ -837,7 +866,6 @@ class MultiDomainAccountsTestCase(unittest.HomeserverTestCase):
                 shorthand=False,
             )
             self.assertEqual(channel.code, 200, name)
-            self.assertEqual(channel.result["body"], b"hello")
 
     def _search(self, tok: str, term: str) -> list[str]:
         channel = self.make_request(

@@ -84,7 +84,12 @@ class DownloadResource(RestServlet):
 
         if self._is_mine_server_name(server_name):
             await self.media_repo.get_local_media(
-                request, media_id, file_name, max_timeout_ms, allow_authenticated=False
+                request,
+                media_id,
+                file_name,
+                max_timeout_ms,
+                allow_authenticated=False,
+                server_name=server_name,
             )
         else:
             allow_remote = parse_boolean(request, "allow_remote", default=True)

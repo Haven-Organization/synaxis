@@ -104,6 +104,7 @@ class ThumbnailResource(RestServlet):
                     False,
                     allow_authenticated=False,
                     animated=animated,
+                    server_name=server_name,
                 )
             else:
                 await self.thumbnail_provider.respond_local_thumbnail(
@@ -116,6 +117,7 @@ class ThumbnailResource(RestServlet):
                     max_timeout_ms,
                     False,
                     allow_authenticated=False,
+                    server_name=server_name,
                 )
             self.media_repo.mark_recently_accessed(None, media_id)
         else:
