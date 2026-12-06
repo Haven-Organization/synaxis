@@ -240,6 +240,13 @@ these rules so the call sites stay one-line changes.
   users keep the stock localpart URIs); the `m.login.terms` policy URL, the
   terms fallback page and the MSISDN `submit_url` use the request's name;
   renewal mail goes through the user's name's mail account and app name.
+- Client-facing settings: an `additional_server_names` entry may override
+  `turn_uris`, `turn_shared_secret(_path)`, `turn_username`,
+  `turn_password`, `matrix_rtc.transports`, `extra_well_known_client_content`,
+  `default_identity_server` and `admin_contact` (`CLIENT_OPTIONS`,
+  `MultiDomainConfig.client_option`). TURN and MatrixRTC follow the user's
+  name, the well-known the Host's, the admin contact (resource-limit errors
+  and notices) the user's.
 - Mail: an `email` mapping in an `additional_server_names` entry overrides
   the SMTP account, `notif_from` and `app_name` of the top-level `email`
   section for that name (`smtp_pass_path` reads the password from a file).

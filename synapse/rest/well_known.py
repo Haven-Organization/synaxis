@@ -54,16 +54,23 @@ class WellKnownBuilder:
         base_url = self._config.multi_domain.public_baseurls[server_name]
         result = {"m.homeserver": {"base_url": base_url}}
 
-        if self._config.registration.default_identity_server:
-            result["m.identity_server"] = {
-                "base_url": self._config.registration.default_identity_server
-            }
+        # Synaxis: the name's own settings, if it has its own
+        option = self._config.multi_domain.client_option
+        identity_server = option(
+            server_name,
+            "default_identity_server",
+            self._config.registration.default_identity_server,
+        )
+        if identity_server:
+            result["m.identity_server"] = {"base_url": identity_server}
 
-        if self._config.server.extra_well_known_client_content:
-            for (
-                key,
-                value,
-            ) in self._config.server.extra_well_known_client_content.items():
+        extra = option(
+            server_name,
+            "extra_well_known_client_content",
+            self._config.server.extra_well_known_client_content,
+        )
+        if extra:
+            for key, value in extra.items():
                 if key not in result:
                     result[key] = value
 

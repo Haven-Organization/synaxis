@@ -48,10 +48,14 @@ class VoipRestServlet(RestServlet):
             request, self.hs.config.voip.turn_allow_guests
         )
 
-        turnUris = self.hs.config.voip.turn_uris
-        turnSecret = self.hs.config.voip.turn_shared_secret
-        turnUsername = self.hs.config.voip.turn_username
-        turnPassword = self.hs.config.voip.turn_password
+        # Synaxis: the TURN settings of the user's own name, if it has its own
+        voip = self.hs.config.voip
+        name = requester.user.domain
+        option = self.hs.config.multi_domain.client_option
+        turnUris = option(name, "turn_uris", voip.turn_uris)
+        turnSecret = option(name, "turn_shared_secret", voip.turn_shared_secret)
+        turnUsername = option(name, "turn_username", voip.turn_username)
+        turnPassword = option(name, "turn_password", voip.turn_password)
         userLifetime = self.hs.config.voip.turn_user_lifetime
 
         if turnUris and turnSecret and userLifetime:

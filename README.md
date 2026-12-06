@@ -89,6 +89,17 @@ additional_server_names:
       smtp_pass_path: /etc/synapse/example.com.smtp_pass
       notif_from: "%(app)s <noreply@example.com>"
       app_name: Example
+    # Optional: what this name's users are told, if it differs from the
+    # top level (which is used for any left out).
+    turn_uris: ["turn:turn.example.com:3478?transport=udp"]
+    turn_shared_secret_path: /etc/synapse/example.com.turn_secret
+    matrix_rtc:
+      transports:
+        - type: livekit
+          livekit_service_url: https://call.example.com/livekit/jwt
+    extra_well_known_client_content: {}
+    default_identity_server: https://id.example.com
+    admin_contact: mailto:admin@example.com
 ```
 
 A missing signing key is generated with `--generate-keys`, as for the primary.
@@ -196,6 +207,12 @@ A misconfigured proxy is caught early instead of failing silently:
   of yours, otherwise to the name of whoever created it, otherwise to the
   primary. Set `additional_server_names_shared_room_directory: true` for one
   directory listing every name's rooms, as in stock Synapse.
+- **Client settings per name.** An additional name may set its own
+  `turn_uris`, `turn_shared_secret` (or `turn_shared_secret_path`),
+  `turn_username`, `turn_password`, `matrix_rtc` transports,
+  `extra_well_known_client_content`, `default_identity_server` and
+  `admin_contact`, so its users are not told another name's hostnames.
+  Anything left out keeps the top-level value.
 - **Registration options per name** are `enable_registration`,
   `registration_requires_token` and
   `enable_registration_without_verification`. Everything else about

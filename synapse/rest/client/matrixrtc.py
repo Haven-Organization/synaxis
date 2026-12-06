@@ -37,12 +37,17 @@ class MatrixRTCTransportsRestServlet(RestServlet):
         super().__init__()
         self._auth = hs.get_auth()
         self._transports = hs.config.matrix_rtc.transports
+        self._client_option = hs.config.multi_domain.client_option
 
     async def on_GET(self, request: SynapseRequest) -> tuple[int, JsonDict]:
         # Require authentication for this endpoint.
-        await self._auth.get_user_by_req(request, allow_guest=True)
+        requester = await self._auth.get_user_by_req(request, allow_guest=True)
 
-        return 200, {"transports": self._transports}
+        # Synaxis: the transports of the user's own name, if it has its own
+        transports = self._client_option(
+            requester.user.domain, "matrix_rtc_transports", self._transports
+        )
+        return 200, {"transports": transports}
 
 
 class UnstableMatrixRTCTransportsRestServlet(RestServlet):
@@ -60,13 +65,18 @@ class UnstableMatrixRTCTransportsRestServlet(RestServlet):
         super().__init__()
         self._auth = hs.get_auth()
         self._transports = hs.config.matrix_rtc.transports
+        self._client_option = hs.config.multi_domain.client_option
 
     async def on_GET(self, request: SynapseRequest) -> tuple[int, JsonDict]:
         # Require authentication for this endpoint.
-        await self._auth.get_user_by_req(request, allow_guest=True)
+        requester = await self._auth.get_user_by_req(request, allow_guest=True)
 
-        if self._transports:
-            return 200, {"rtc_transports": self._transports}
+        # Synaxis: see `MatrixRTCTransportsRestServlet`
+        transports = self._client_option(
+            requester.user.domain, "matrix_rtc_transports", self._transports
+        )
+        if transports:
+            return 200, {"rtc_transports": transports}
 
         return 200, {}
 

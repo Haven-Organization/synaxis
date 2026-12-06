@@ -27,6 +27,7 @@ from synapse.api.constants import (
     ServerNoticeMsgType,
 )
 from synapse.api.errors import AuthError, ResourceLimitError, SynapseError
+from synapse.types import get_domain_from_id
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -158,7 +159,12 @@ class ResourceLimitsServerNotices:
             "body": event_body,
             "msgtype": ServerNoticeMsgType,
             "server_notice_type": ServerNoticeLimitReached,
-            "admin_contact": self._config.server.admin_contact,
+            # Synaxis: the user's own name's admin contact, if it has its own
+            "admin_contact": self._config.multi_domain.client_option(
+                get_domain_from_id(user_id),
+                "admin_contact",
+                self._config.server.admin_contact,
+            ),
             "limit_type": event_limit_type,
         }
         event = await self._server_notices_manager.send_notice(

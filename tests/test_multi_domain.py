@@ -51,6 +51,7 @@ from synapse.rest.client import (
     filter,
     keys,
     login,
+    matrixrtc,
     media,
     openid,
     profile,
@@ -58,10 +59,11 @@ from synapse.rest.client import (
     reporting,
     room,
     user_directory,
+    voip,
 )
 from synapse.rest.key.v2 import KeyResource
 from synapse.rest.key.v2.local_key_resource import LocalKey
-from synapse.rest.well_known import well_known_resource
+from synapse.rest.well_known import WellKnownBuilder, well_known_resource
 from synapse.server import HomeServer
 from synapse.storage.keys import FetchKeyResult
 from synapse.types import (
@@ -3074,3 +3076,87 @@ class MultiDomainRoomPreviewTestCase(unittest.HomeserverTestCase):
     @unittest.override_config({"additional_server_names_shared_room_previews": True})
     def test_shared_room_previews(self) -> None:
         self.assertEqual(self._codes("bob"), (200, 200))
+
+
+class MultiDomainClientOptionsTestCase(unittest.HomeserverTestCase):
+    """An additional name may have TURN, MatrixRTC, well-known and admin
+    contact settings of its own; options it leaves out keep the top level."""
+
+    servlets = [
+        login.register_servlets,
+        voip.register_servlets,
+        matrixrtc.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key_path": key_path,
+                "turn_uris": ["turn:turn.second.example"],
+                "matrix_rtc": {
+                    "transports": [
+                        {"type": "livekit", "livekit_service_url": "https://rtc.second"}
+                    ]
+                },
+                "extra_well_known_client_content": {"org.example": "second"},
+                "admin_contact": "mailto:admin@second.example",
+            }
+        ]
+        config["turn_uris"] = ["turn:turn.primary.example"]
+        config["turn_shared_secret"] = "secret"
+        config["matrix_rtc"] = {
+            "transports": [
+                {"type": "livekit", "livekit_service_url": "https://rtc.primary"}
+            ]
+        }
+        config["extra_well_known_client_content"] = {"org.example": "primary"}
+        config["admin_contact"] = "mailto:admin@primary.example"
+        config["serve_client_wellknown"] = True
+        config["public_baseurl"] = "https://test/"
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.toks: dict[str, str] = {}
+        for name in (PRIMARY, SECOND):
+            user_id = self.get_success(
+                hs.get_registration_handler().register_user(
+                    localpart="alice", server_name=name
+                )
+            )
+            self.toks[name] = self.get_success(
+                hs.get_auth_handler().create_access_token_for_user_id(
+                    user_id, device_id=None, valid_until_ms=None
+                )
+            )
+
+    def test_per_name(self) -> None:
+        for name, suffix in ((PRIMARY, "primary"), (SECOND, "second")):
+            channel = self.make_request(
+                "GET",
+                "/_matrix/client/v3/voip/turnServer",
+                access_token=self.toks[name],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            self.assertEqual(channel.json_body["uris"], [f"turn:turn.{suffix}.example"])
+
+            channel = self.make_request(
+                "GET", "/_matrix/client/v1/rtc/transports", access_token=self.toks[name]
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            self.assertEqual(
+                channel.json_body["transports"][0]["livekit_service_url"],
+                f"https://rtc.{suffix}",
+            )
+
+            well_known = self.get_success(
+                WellKnownBuilder(self.hs).get_well_known(name)
+            )
+            assert well_known is not None
+            self.assertEqual(well_known["org.example"], suffix)
+
+            contact = self.hs.get_auth_blocking()._admin_contact_for(f"@alice:{name}")
+            self.assertEqual(contact, f"mailto:admin@{suffix}.example")

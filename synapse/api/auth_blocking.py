@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from synapse.api.constants import LimitBlockingTypes, UserTypes
 from synapse.api.errors import Codes, ResourceLimitError
 from synapse.config.server import is_threepid_reserved
-from synapse.types import Requester
+from synapse.types import Requester, get_domain_from_id
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -41,6 +41,7 @@ class AuthBlocking:
         self._hs_disabled = hs.config.server.hs_disabled
         self._hs_disabled_message = hs.config.server.hs_disabled_message
         self._admin_contact = hs.config.server.admin_contact
+        self._client_option = hs.config.multi_domain.client_option
         self._max_mau_value = hs.config.server.max_mau_value
         self._limit_usage_by_mau = hs.config.server.limit_usage_by_mau
         self._mau_limits_reserved_threepids = (
@@ -48,6 +49,12 @@ class AuthBlocking:
         )
         self._is_mine_server_name = hs.is_mine_server_name
         self._track_appservice_user_ips = hs.config.appservice.track_appservice_user_ips
+
+    def _admin_contact_for(self, user_id: str | None) -> str | None:
+        """Synaxis: the admin contact of the user's own name, if it has its
+        own (`admin_contact` in its `additional_server_names` entry)."""
+        name = get_domain_from_id(user_id) if user_id else None
+        return self._client_option(name, "admin_contact", self._admin_contact)
 
     async def check_auth_blocking(
         self,
@@ -108,7 +115,7 @@ class AuthBlocking:
                 403,
                 self._hs_disabled_message,
                 errcode=Codes.RESOURCE_LIMIT_EXCEEDED,
-                admin_contact=self._admin_contact,
+                admin_contact=self._admin_contact_for(user_id),
                 limit_type=LimitBlockingTypes.HS_DISABLED,
             )
         if self._limit_usage_by_mau is True:
@@ -138,7 +145,7 @@ class AuthBlocking:
                 raise ResourceLimitError(
                     403,
                     "Monthly Active User Limit Exceeded",
-                    admin_contact=self._admin_contact,
+                    admin_contact=self._admin_contact_for(user_id),
                     errcode=Codes.RESOURCE_LIMIT_EXCEEDED,
                     limit_type=LimitBlockingTypes.MONTHLY_ACTIVE_USER,
                 )

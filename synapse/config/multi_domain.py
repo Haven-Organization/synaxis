@@ -87,6 +87,21 @@ def _default_signing_key_path(config_dir_path: str, server_name: str) -> str:
     return os.path.join(config_dir_path, server_name + ".signing.key")
 
 
+# Synaxis: the client-facing options an `additional_server_names` entry may
+# override, and their types. Options left out keep the top-level value.
+CLIENT_OPTIONS = {
+    "turn_uris": "str_list",
+    "turn_shared_secret": "str",
+    "turn_shared_secret_path": "str",
+    "turn_username": "str",
+    "turn_password": "str",
+    "matrix_rtc": "dict",
+    "extra_well_known_client_content": "dict",
+    "default_identity_server": "str",
+    "admin_contact": "str",
+}
+
+
 class MultiDomainConfig(Config):
     section = "multi_domain"
 
@@ -102,6 +117,7 @@ class MultiDomainConfig(Config):
         self.additional_server_names: dict[str, AdditionalServerName] = {}
         registrations: dict[str, RegistrationSettings] = {}
         email_overrides: dict[str, dict[str, Any]] = {}
+        client_overrides: dict[str, dict[str, Any]] = {}
         for i, entry in enumerate(entries):
             path = ("additional_server_names", str(i))
             if not isinstance(entry, dict):
@@ -172,6 +188,7 @@ class MultiDomainConfig(Config):
             email_overrides[server_name] = self._read_email_options(
                 entry.get("email", {}), path + ("email",)
             )
+            client_overrides[server_name] = self._read_client_options(entry, path)
 
             registrations[server_name] = RegistrationSettings(
                 **{
@@ -295,6 +312,9 @@ class MultiDomainConfig(Config):
         # the email section is read after this one, so they are merged where
         # they are used (`SendEmailHandler`, `Mailer`).
         self.email_overrides: dict[str, dict[str, Any]] = email_overrides
+        # The client-facing options each additional name overrides
+        # (CLIENT_OPTIONS); see `client_option`.
+        self.client_overrides: dict[str, dict[str, Any]] = client_overrides
         # Added to the device-list stream IDs sent over federation for each
         # name's users (`m.device_list_update` EDUs and `/user/devices`). The
         # stream is shared by all names; without an offset, a server watching
@@ -330,6 +350,59 @@ class MultiDomainConfig(Config):
             self._add_hosts(
                 name, additional.hosts, ("additional_server_names", str(i), "hosts")
             )
+
+    def client_option(self, server_name: str | None, key: str, default: Any) -> Any:
+        """Synaxis: the value of a client-facing option (CLIENT_OPTIONS) for
+        one of our names: its own if its `additional_server_names` entry sets
+        one, else `default` (the top-level value)."""
+        if server_name is None:
+            return default
+        return self.client_overrides.get(server_name, {}).get(key, default)
+
+    def _read_client_options(
+        self, entry: dict[str, Any], path: tuple[str, ...]
+    ) -> dict[str, Any]:
+        """Synaxis: read the client-facing options an additional name may
+        override, so that what its users are told (TURN and MatrixRTC
+        servers, well-known content, the admin contact) need not name
+        another of our names."""
+        options: dict[str, Any] = {}
+        for key, kind in CLIENT_OPTIONS.items():
+            if key not in entry:
+                continue
+            value = entry[key]
+            if kind == "str_list":
+                if not isinstance(value, list) or not all(
+                    isinstance(v, str) for v in value
+                ):
+                    raise ConfigError("Must be a list of strings", path + (key,))
+            elif kind == "str":
+                if not isinstance(value, str):
+                    raise ConfigError("Must be a string", path + (key,))
+            elif kind == "dict":
+                if not isinstance(value, dict):
+                    raise ConfigError("Must be a mapping", path + (key,))
+            options[key] = value
+        if "turn_shared_secret_path" in options:
+            if "turn_shared_secret" in options:
+                raise ConfigError(
+                    "Give turn_shared_secret or turn_shared_secret_path, not both",
+                    path,
+                )
+            options["turn_shared_secret"] = read_file(
+                options.pop("turn_shared_secret_path"),
+                path + ("turn_shared_secret_path",),
+            ).strip()
+        if "matrix_rtc" in options:
+            transports = options.pop("matrix_rtc").get("transports", [])
+            if not isinstance(transports, list) or not all(
+                isinstance(t, dict) for t in transports
+            ):
+                raise ConfigError(
+                    "Must be a list of mappings", path + ("matrix_rtc", "transports")
+                )
+            options["matrix_rtc_transports"] = transports
+        return options
 
     def _read_email_options(
         self, options: object, path: tuple[str, ...]
