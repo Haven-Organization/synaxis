@@ -99,7 +99,17 @@ CLIENT_OPTIONS = {
     "extra_well_known_client_content": "dict",
     "default_identity_server": "str",
     "admin_contact": "str",
+    "server_notices": "dict",
 }
+
+# Synaxis: the `server_notices` options an additional name may override
+SERVER_NOTICES_OPTIONS = (
+    "system_mxid_display_name",
+    "system_mxid_avatar_url",
+    "room_name",
+    "room_avatar_url",
+    "room_topic",
+)
 
 
 class MultiDomainConfig(Config):
@@ -281,6 +291,10 @@ class MultiDomainConfig(Config):
         self.aliases_on_any_name = flag("additional_server_names_aliases_on_any_name")
         # Previews (peeking) and reports of rooms only other names are in.
         self.shared_room_previews = flag("additional_server_names_shared_room_previews")
+        self.shared_server_notices = flag(
+            "additional_server_names_shared_server_notices"
+        )
+        self.shared_bridges = flag("additional_server_names_shared_bridges")
 
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(
@@ -393,6 +407,12 @@ class MultiDomainConfig(Config):
                 options.pop("turn_shared_secret_path"),
                 path + ("turn_shared_secret_path",),
             ).strip()
+        for key in options.get("server_notices", {}):
+            if key not in SERVER_NOTICES_OPTIONS:
+                raise ConfigError(
+                    "Unknown option; known are " + ", ".join(SERVER_NOTICES_OPTIONS),
+                    path + ("server_notices", key),
+                )
         if "matrix_rtc" in options:
             transports = options.pop("matrix_rtc").get("transports", [])
             if not isinstance(transports, list) or not all(

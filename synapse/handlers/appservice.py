@@ -784,9 +784,15 @@ class ApplicationServicesHandler:
         return None
 
     async def query_3pe(
-        self, kind: str, protocol: str, fields: dict[bytes, list[bytes]]
+        self,
+        kind: str,
+        protocol: str,
+        fields: dict[bytes, list[bytes]],
+        server_name: str | None = None,
     ) -> list[JsonDict]:
-        services = self._get_services_for_3pn(protocol)
+        services = self._services_of_name(
+            self._get_services_for_3pn(protocol), server_name
+        )
 
         results = await make_deferred_yieldable(
             defer.DeferredList(
@@ -807,10 +813,30 @@ class ApplicationServicesHandler:
 
         return ret
 
+    def _services_of_name(
+        self, services: list[ApplicationService], server_name: str | None
+    ) -> list[ApplicationService]:
+        """Synaxis: the application services (bridges) of the given one of our
+        names, those whose sender is on it, as on a server of its own. All of
+        them if no name is given, or if `additional_server_names_shared_bridges`
+        is set."""
+        multi_domain = self.hs.config.multi_domain
+        if (
+            server_name is None
+            or not multi_domain.additional_server_names
+            or multi_domain.shared_bridges
+        ):
+            return services
+        return [s for s in services if s.sender.domain == server_name]
+
     async def get_3pe_protocols(
-        self, only_protocol: str | None = None
+        self, only_protocol: str | None = None, server_name: str | None = None
     ) -> dict[str, JsonDict]:
-        services = self.store.get_app_services()
+        """Args:
+        server_name: Synaxis: the name of the user asking (see
+            `_services_of_name`).
+        """
+        services = self._services_of_name(self.store.get_app_services(), server_name)
         protocols: dict[str, list[JsonDict]] = {}
 
         # Collect up all the individual protocol responses out of the ASes

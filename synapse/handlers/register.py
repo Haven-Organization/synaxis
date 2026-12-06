@@ -713,7 +713,8 @@ class RegistrationHandler:
 
         # don't allow people to register the server notices mxid
         if self._server_notices_mxid is not None:
-            if user_id == self._server_notices_mxid:
+            # Synaxis: that of every one of our names
+            if self.hs.config.servernotices.is_notices_user(user_id):
                 raise SynapseError(
                     400, "This user ID is reserved.", errcode=Codes.EXCLUSIVE
                 )

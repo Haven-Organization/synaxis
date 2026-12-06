@@ -763,9 +763,8 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
             content = dict(content)
 
         # allow the server notices mxid to set room-level profile
-        is_requester_server_notices_user = (
-            self._server_notices_mxid is not None
-            and requester.user.to_string() == self._server_notices_mxid
+        is_requester_server_notices_user = self.config.servernotices.is_notices_user(
+            requester.user.to_string()
         )
 
         # The requester may be a regular user, but puppeted by the server.
@@ -889,17 +888,16 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
             target_id = target.to_string()
 
             # block any attempts to invite server identities.
-            if target_id in (
-                self._server_notices_mxid,
-                self.config.serverannouncements.room_management_mxid,
+            if (
+                self.config.servernotices.is_notices_user(target_id)
+                or target_id == self.config.serverannouncements.room_management_mxid
             ):
                 raise SynapseError(HTTPStatus.FORBIDDEN, "Cannot invite this user")
 
             block_invite_result: tuple[Codes, dict] | None = None
 
             if (
-                self._server_notices_mxid is not None
-                and requester.user.to_string() == self._server_notices_mxid
+                self.config.servernotices.is_notices_user(requester.user.to_string())
             ) or (
                 requester.user.to_string()
                 == self.config.serverannouncements.room_management_mxid
@@ -1064,10 +1062,7 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
 
             # Figure out whether the user is a server admin to determine whether they
             # should be able to bypass the spam checker.
-            if (
-                self._server_notices_mxid is not None
-                and requester.user.to_string() == self._server_notices_mxid
-            ):
+            if self.config.servernotices.is_notices_user(requester.user.to_string()):
                 # allow the server notices mxid to join rooms
                 bypass_spam_checker = True
 
@@ -1667,13 +1662,15 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
                 logger.exception("Error kicking guest user: %s", e)
 
     async def lookup_room_alias(
-        self, room_alias: RoomAlias
+        self, room_alias: RoomAlias, server_name: str | None = None
     ) -> tuple[RoomID, list[str]]:
         """
         Get the room ID associated with a room alias.
 
         Args:
             room_alias: The alias to look up.
+            server_name: Synaxis: which of our names asks (the user's); see
+                `DirectoryHandler.get_association`.
         Returns:
             A tuple of:
                 The room ID as a RoomID object.
@@ -1682,7 +1679,9 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
             SynapseError if room alias could not be found.
         """
         directory_handler = self.directory_handler
-        mapping = await directory_handler.get_association(room_alias)
+        mapping = await directory_handler.get_association(
+            room_alias, server_name=server_name
+        )
 
         if not mapping:
             raise SynapseError(404, "No such room alias")

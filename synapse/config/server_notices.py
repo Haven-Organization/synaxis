@@ -72,6 +72,7 @@ class ServerNoticesConfig(Config):
             return
 
         mxid_localpart = c["system_mxid_localpart"]
+        self._mxid_localpart = mxid_localpart
         self.server_notices_mxid = UserID(
             mxid_localpart, self.root.server.server_name
         ).to_string()
@@ -82,3 +83,41 @@ class ServerNoticesConfig(Config):
         self.server_notices_room_avatar_url = c.get("room_avatar_url", None)
         self.server_notices_room_topic = c.get("room_topic", None)
         self.server_notices_auto_join = c.get("auto_join", False)
+
+    def mxid_for(self, user_id: str) -> str | None:
+        """Synaxis: the notices user that sends notices to the given local
+        user: the one on the user's own name, as a server of its own would
+        have, unless `additional_server_names_shared_server_notices` is set
+        (then the primary's, `server_notices_mxid`)."""
+        if self.server_notices_mxid is None:
+            return None
+        multi_domain = self.root.multi_domain
+        name = UserID.from_string(user_id).domain
+        if (
+            multi_domain.shared_server_notices
+            or name not in multi_domain.additional_server_names
+        ):
+            return self.server_notices_mxid
+        return UserID(self._mxid_localpart, name).to_string()
+
+    def all_mxids(self) -> list[str]:
+        """Synaxis: the notices user of every one of our names."""
+        if self.server_notices_mxid is None:
+            return []
+        return [self.server_notices_mxid] + [
+            UserID(self._mxid_localpart, name).to_string()
+            for name in self.root.multi_domain.additional_server_names
+        ]
+
+    def is_notices_user(self, user_id: str) -> bool:
+        """Synaxis: whether this is the notices user of one of our names (all
+        are reserved, whichever sends)."""
+        return user_id in self.all_mxids()
+
+    def option_for(self, user_id: str, key: str, default: Any) -> Any:
+        """Synaxis: a `server_notices` option for the given user's name: its
+        own (`server_notices` in its `additional_server_names` entry) if set,
+        else `default` (the top-level value)."""
+        name = UserID.from_string(user_id).domain
+        own = self.root.multi_domain.client_option(name, "server_notices", {})
+        return own.get(key, default)

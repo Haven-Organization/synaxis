@@ -648,10 +648,13 @@ class RoomMemberWorkerStore(EventsWorkerStore, CacheInvalidationWorkerStore):
         """
         if self._server_notices_mxid is None:
             return False
-        is_server_notices_room = await self.check_local_user_in_room(
-            user_id=self._server_notices_mxid, room_id=room_id
-        )
-        return is_server_notices_room
+        # Synaxis: the notices user of any of our names
+        for notices_mxid in self.hs.config.servernotices.all_mxids():
+            if await self.check_local_user_in_room(
+                user_id=notices_mxid, room_id=room_id
+            ):
+                return True
+        return False
 
     async def get_local_current_membership_for_user_in_room(
         self, user_id: str, room_id: str

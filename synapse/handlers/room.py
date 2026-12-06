@@ -1107,10 +1107,7 @@ class RoomCreationHandler:
             await self.common_request_ratelimiter.ratelimit(requester)
             await self.creation_ratelimiter.ratelimit(requester)
 
-        if (
-            self._server_notices_mxid is not None
-            and user_id == self._server_notices_mxid
-        ) or (
+        if self.config.servernotices.is_notices_user(user_id) or (
             user_id == self.config.serverannouncements.room_management_mxid
             and requester.authenticated_entity == self.hs.hostname
         ):

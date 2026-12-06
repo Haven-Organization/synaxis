@@ -38,6 +38,7 @@ class AuthBlocking:
         self.store = hs.get_datastores().main
 
         self._server_notices_mxid = hs.config.servernotices.server_notices_mxid
+        self._is_notices_user = hs.config.servernotices.is_notices_user
         self._hs_disabled = hs.config.server.hs_disabled
         self._hs_disabled_message = hs.config.server.hs_disabled_message
         self._admin_contact = hs.config.server.admin_contact
@@ -105,7 +106,7 @@ class AuthBlocking:
         # Never fail an auth check for the server notices users or support user
         # This can be a problem where event creation is prohibited due to blocking
         if user_id is not None:
-            if user_id == self._server_notices_mxid:
+            if user_id == self._server_notices_mxid or self._is_notices_user(user_id):
                 return
             if await self.store.is_support_user(user_id):
                 return

@@ -1505,7 +1505,7 @@ class FederationHandler:
             raise SynapseError(400, "The invite event must be for this server")
 
         # block any attempts to invite the server notices mxid
-        if event.state_key == self._server_notices_mxid:
+        if self.hs.config.servernotices.is_notices_user(event.state_key):
             raise SynapseError(HTTPStatus.FORBIDDEN, "Cannot invite this user")
 
         # check the invitee's configuration and apply rules

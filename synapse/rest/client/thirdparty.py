@@ -46,9 +46,11 @@ class ThirdPartyProtocolsServlet(RestServlet):
         self.appservice_handler = hs.get_application_service_handler()
 
     async def on_GET(self, request: SynapseRequest) -> tuple[int, JsonDict]:
-        await self.auth.get_user_by_req(request, allow_guest=True)
+        requester = await self.auth.get_user_by_req(request, allow_guest=True)
 
-        protocols = await self.appservice_handler.get_3pe_protocols()
+        protocols = await self.appservice_handler.get_3pe_protocols(
+            server_name=requester.user.domain
+        )
         return 200, protocols
 
 
@@ -64,10 +66,10 @@ class ThirdPartyProtocolServlet(RestServlet):
     async def on_GET(
         self, request: SynapseRequest, protocol: str
     ) -> tuple[int, JsonDict]:
-        await self.auth.get_user_by_req(request, allow_guest=True)
+        requester = await self.auth.get_user_by_req(request, allow_guest=True)
 
         protocols = await self.appservice_handler.get_3pe_protocols(
-            only_protocol=protocol
+            only_protocol=protocol, server_name=requester.user.domain
         )
         if protocol in protocols:
             return 200, protocols[protocol]
@@ -87,13 +89,16 @@ class ThirdPartyUserServlet(RestServlet):
     async def on_GET(
         self, request: SynapseRequest, protocol: str
     ) -> tuple[int, list[JsonDict]]:
-        await self.auth.get_user_by_req(request, allow_guest=True)
+        requester = await self.auth.get_user_by_req(request, allow_guest=True)
 
         fields: dict[bytes, list[bytes]] = request.args  # type: ignore[assignment]
         fields.pop(b"access_token", None)
 
         results = await self.appservice_handler.query_3pe(
-            ThirdPartyEntityKind.USER, protocol, fields
+            ThirdPartyEntityKind.USER,
+            protocol,
+            fields,
+            server_name=requester.user.domain,
         )
 
         return 200, results
@@ -111,13 +116,16 @@ class ThirdPartyLocationServlet(RestServlet):
     async def on_GET(
         self, request: SynapseRequest, protocol: str
     ) -> tuple[int, list[JsonDict]]:
-        await self.auth.get_user_by_req(request, allow_guest=True)
+        requester = await self.auth.get_user_by_req(request, allow_guest=True)
 
         fields: dict[bytes, list[bytes]] = request.args  # type: ignore[assignment]
         fields.pop(b"access_token", None)
 
         results = await self.appservice_handler.query_3pe(
-            ThirdPartyEntityKind.LOCATION, protocol, fields
+            ThirdPartyEntityKind.LOCATION,
+            protocol,
+            fields,
+            server_name=requester.user.domain,
         )
 
         return 200, results

@@ -50,6 +50,13 @@ class ServerNoticesManager:
         self._notifier = hs.get_notifier()
         self.server_notices_mxid = self._config.servernotices.server_notices_mxid
 
+    def _mxid_for(self, user_id: str) -> str:
+        """Synaxis: the notices user that sends to this user (see
+        `ServerNoticesConfig.mxid_for`)."""
+        notices_mxid = self._config.servernotices.mxid_for(user_id)
+        assert notices_mxid is not None
+        return notices_mxid
+
     def is_enabled(self) -> bool:
         """Checks if server notices are enabled on this server."""
         return self.server_notices_mxid is not None
@@ -76,9 +83,9 @@ class ServerNoticesManager:
         room_id = await self.get_or_create_notice_room_for_user(user_id)
         await self.maybe_invite_user_to_room(user_id, room_id)
 
-        assert self.server_notices_mxid is not None
+        notices_mxid = self._mxid_for(user_id)
         requester = create_requester(
-            self.server_notices_mxid, authenticated_entity=self.server_name
+            notices_mxid, authenticated_entity=self.server_name
         )
 
         logger.info("Sending server notice to %s", user_id)
@@ -86,7 +93,7 @@ class ServerNoticesManager:
         event_dict = {
             "type": type,
             "room_id": room_id,
-            "sender": self.server_notices_mxid,
+            "sender": notices_mxid,
             "content": event_content,
         }
 
@@ -113,6 +120,7 @@ class ServerNoticesManager:
         # If there is no server notices MXID, then there is no server notices room
         if self.server_notices_mxid is None:
             return None
+        notices_mxid = self._mxid_for(user_id)
 
         rooms = await self._store.get_rooms_for_local_user_where_membership_is(
             user_id, [Membership.INVITE, Membership.JOIN]
@@ -124,7 +132,7 @@ class ServerNoticesManager:
             # manages to invite the system user to a room, that doesn't make it
             # the server notices room.
             is_server_notices_room = await self._store.check_local_user_in_room(
-                user_id=self.server_notices_mxid, room_id=room.room_id
+                user_id=notices_mxid, room_id=room.room_id
             )
             # Make sure this isn't a server announcement room.
             if (
@@ -156,8 +164,25 @@ class ServerNoticesManager:
         assert self._is_mine_id(user_id), "Cannot send server notices to remote users"
 
         requester = create_requester(
-            self.server_notices_mxid, authenticated_entity=self.server_name
+            self._mxid_for(user_id), authenticated_entity=self.server_name
         )
+        # Synaxis: the notices settings of the user's own name, if it has its own
+        notices = self._config.servernotices
+
+        def option(key: str, default: str | None) -> str | None:
+            return notices.option_for(user_id, key, default)
+
+        display_name = option(
+            "system_mxid_display_name", notices.server_notices_mxid_display_name
+        )
+        avatar_url = option(
+            "system_mxid_avatar_url", notices.server_notices_mxid_avatar_url
+        )
+        room_name = option("room_name", notices.server_notices_room_name)
+        room_avatar_url = option(
+            "room_avatar_url", notices.server_notices_room_avatar_url
+        )
+        room_topic = option("room_topic", notices.server_notices_room_topic)
 
         room_id = await self.maybe_get_notice_room_for_user(user_id)
         if room_id is not None:
@@ -169,29 +194,29 @@ class ServerNoticesManager:
             await self._update_notice_user_profile_if_changed(
                 requester,
                 room_id,
-                self._config.servernotices.server_notices_mxid_display_name,
-                self._config.servernotices.server_notices_mxid_avatar_url,
+                display_name,
+                avatar_url,
             )
             await self._update_room_info(
                 requester,
                 room_id,
                 EventTypes.Name,
                 "name",
-                self._config.servernotices.server_notices_room_name,
+                room_name,
             )
             await self._update_room_info(
                 requester,
                 room_id,
                 EventTypes.RoomAvatar,
                 "url",
-                self._config.servernotices.server_notices_room_avatar_url,
+                room_avatar_url,
             )
             await self._update_room_info(
                 requester,
                 room_id,
                 EventTypes.Topic,
                 "topic",
-                self._config.servernotices.server_notices_room_topic,
+                room_topic,
             )
             return room_id
 
@@ -202,31 +227,25 @@ class ServerNoticesManager:
         # note that if we want to override either the display name or the
         # avatar, we have to use both.
         join_profile = None
-        if (
-            self._config.servernotices.server_notices_mxid_display_name is not None
-            or self._config.servernotices.server_notices_mxid_avatar_url is not None
-        ):
-            join_profile = {
-                "displayname": self._config.servernotices.server_notices_mxid_display_name,
-                "avatar_url": self._config.servernotices.server_notices_mxid_avatar_url,
-            }
+        if display_name is not None or avatar_url is not None:
+            join_profile = {"displayname": display_name, "avatar_url": avatar_url}
 
         room_config: JsonDict = {
             "preset": RoomCreationPreset.PRIVATE_CHAT,
             "power_level_content_override": {"users_default": -10},
         }
 
-        if self._config.servernotices.server_notices_room_name:
-            room_config["name"] = self._config.servernotices.server_notices_room_name
-        if self._config.servernotices.server_notices_room_topic:
-            room_config["topic"] = self._config.servernotices.server_notices_room_topic
-        if self._config.servernotices.server_notices_room_avatar_url:
+        if room_name:
+            room_config["name"] = room_name
+        if room_topic:
+            room_config["topic"] = room_topic
+        if room_avatar_url:
             room_config["initial_state"] = [
                 {
                     "type": EventTypes.RoomAvatar,
                     "state_key": "",
                     "content": {
-                        "url": self._config.servernotices.server_notices_room_avatar_url,
+                        "url": room_avatar_url,
                     },
                 }
             ]
@@ -259,9 +278,8 @@ class ServerNoticesManager:
             user_id: The ID of the user to invite.
             room_id: The ID of the room to invite the user to.
         """
-        assert self.server_notices_mxid is not None
         requester = create_requester(
-            self.server_notices_mxid, authenticated_entity=self.server_name
+            self._mxid_for(user_id), authenticated_entity=self.server_name
         )
 
         # Check whether the user has already joined or been invited to this room. If
@@ -312,13 +330,13 @@ class ServerNoticesManager:
         """
         logger.debug("Checking whether notice user profile has changed for %s", room_id)
 
-        assert self.server_notices_mxid is not None
+        notices_mxid = requester.user.to_string()
 
         notice_user_data_in_room = (
             await self._storage_controllers.state.get_current_state_event(
                 room_id,
                 EventTypes.Member,
-                self.server_notices_mxid,
+                notices_mxid,
             )
         )
 
@@ -332,7 +350,7 @@ class ServerNoticesManager:
             logger.info("Updating notice user profile in room %s", room_id)
             await self._room_member_handler.update_membership(
                 requester=requester,
-                target=UserID.from_string(self.server_notices_mxid),
+                target=UserID.from_string(notices_mxid),
                 room_id=room_id,
                 action="join",
                 ratelimit=False,

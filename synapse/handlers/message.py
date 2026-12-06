@@ -862,10 +862,7 @@ class EventCreationHandler:
         user = UserID.from_string(user_id)
 
         # exempt the system notices user
-        if (
-            self.config.servernotices.server_notices_mxid is not None
-            and user_id == self.config.servernotices.server_notices_mxid
-        ):
+        if self.config.servernotices.is_notices_user(user_id):
             return
 
         u = await self.store.get_user_by_id(user_id)
