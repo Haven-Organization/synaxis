@@ -66,8 +66,17 @@ class ClientDirectoryServer(RestServlet):
             raise SynapseError(400, "Room alias invalid", errcode=Codes.INVALID_PARAM)
         room_alias_obj = RoomAlias.from_string(room_alias)
 
+        # Synaxis: asked as the user's name if logged in (the endpoint needs
+        # no login), else the Host's
+        server_name = self.hs.get_server_name_for_request(request)
+        if self.auth.has_access_token(request):
+            try:
+                requester = await self.auth.get_user_by_req(request, allow_guest=True)
+                server_name = requester.user.domain
+            except SynapseError:
+                pass
         res = await self.directory_handler.get_association(
-            room_alias_obj, server_name=self.hs.get_server_name_for_request(request)
+            room_alias_obj, server_name=server_name
         )
 
         return 200, res

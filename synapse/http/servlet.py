@@ -1052,7 +1052,10 @@ class ResolveRoomIdMixin:
         self.room_member_handler = hs.get_room_member_handler()
 
     async def resolve_room_id(
-        self, room_identifier: str, remote_room_hosts: list[str] | None = None
+        self,
+        room_identifier: str,
+        remote_room_hosts: list[str] | None = None,
+        server_name: str | None = None,
     ) -> tuple[str, list[str] | None]:
         """
         Resolve a room identifier to a room ID, if necessary.
@@ -1062,6 +1065,8 @@ class ResolveRoomIdMixin:
         Args:
             room_identifier: The room ID or alias.
             remote_room_hosts: The potential remote room hosts to use.
+            server_name: Synaxis: which of our names asks, to resolve an alias
+                (see `DirectoryHandler.get_association`).
 
         Returns:
             The resolved room ID.
@@ -1076,7 +1081,9 @@ class ResolveRoomIdMixin:
             (
                 room_id,
                 remote_room_hosts,
-            ) = await self.room_member_handler.lookup_room_alias(room_alias)
+            ) = await self.room_member_handler.lookup_room_alias(
+                room_alias, server_name=server_name
+            )
             resolved_room_id = room_id.to_string()
         else:
             raise SynapseError(

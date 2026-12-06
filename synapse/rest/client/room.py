@@ -60,6 +60,7 @@ from synapse.events.utils import (
     SerializeEventConfig,
 )
 from synapse.handlers.pagination import GetMessagesResult
+from synapse.http.matrixfederationclient import federation_origin
 from synapse.http.server import HttpServer
 from synapse.http.servlet import (
     ResolveRoomIdMixin,
@@ -91,6 +92,7 @@ from synapse.types import (
     StreamToken,
     ThirdPartyInstanceID,
     UserID,
+    get_domain_from_id,
 )
 from synapse.types.rest import RequestBodyModel
 from synapse.types.state import StateFilter
@@ -697,6 +699,7 @@ class JoinRoomAliasServlet(ResolveRoomIdMixin, TransactionRestServlet):
         room_id, remote_room_hosts = await self.resolve_room_id(
             room_identifier,
             remote_room_hosts,
+            server_name=requester.user.domain,
         )
 
         await self.room_member_handler.update_membership(
@@ -781,9 +784,11 @@ class PublicRoomListRestServlet(RestServlet):
                     Codes.INVALID_PARAM,
                 )
 
-            data = await handler.get_remote_public_room_list(
-                server, limit=limit, since_token=since_token
-            )
+            # Synaxis: asked as the requester's name (or the Host's)
+            with federation_origin(self._directory_name(request, requester, None)):
+                data = await handler.get_remote_public_room_list(
+                    server, limit=limit, since_token=since_token
+                )
         else:
             data = await handler.get_local_public_room_list(
                 limit=limit,
@@ -833,14 +838,16 @@ class PublicRoomListRestServlet(RestServlet):
                     Codes.INVALID_PARAM,
                 )
 
-            data = await handler.get_remote_public_room_list(
-                server,
-                limit=limit,
-                since_token=since_token,
-                search_filter=search_filter,
-                include_all_networks=include_all_networks,
-                third_party_instance_id=third_party_instance_id,
-            )
+            # Synaxis: asked as the requester's name
+            with federation_origin(requester.user.domain):
+                data = await handler.get_remote_public_room_list(
+                    server,
+                    limit=limit,
+                    since_token=since_token,
+                    search_filter=search_filter,
+                    include_all_networks=include_all_networks,
+                    third_party_instance_id=third_party_instance_id,
+                )
 
         else:
             data = await handler.get_local_public_room_list(
@@ -1832,15 +1839,18 @@ class RoomHierarchyRestServlet(RestServlet):
             )
             remote_room_hosts = tuple(via_param or [])
 
-        return 200, await self._room_summary_handler.get_room_hierarchy(
-            requester,
-            room_id,
-            suggested_only=parse_boolean(request, "suggested_only", default=False),
-            max_depth=max_depth,
-            limit=limit,
-            from_token=parse_string(request, "from"),
-            remote_room_hosts=remote_room_hosts,
-        )
+        # Synaxis: remote servers are asked as the requester's name
+        with federation_origin(requester.user.domain):
+            hierarchy = await self._room_summary_handler.get_room_hierarchy(
+                requester,
+                room_id,
+                suggested_only=parse_boolean(request, "suggested_only", default=False),
+                max_depth=max_depth,
+                limit=limit,
+                from_token=parse_string(request, "from"),
+                remote_room_hosts=remote_room_hosts,
+            )
+        return 200, hierarchy
 
 
 class RoomSummaryRestServlet(ResolveRoomIdMixin, RestServlet):
@@ -1862,6 +1872,7 @@ class RoomSummaryRestServlet(ResolveRoomIdMixin, RestServlet):
 
     def __init__(self, hs: "HomeServer"):
         super().__init__(hs)
+        self._hs = hs
         self._auth = hs.get_auth()
         self._room_summary_handler = hs.get_room_summary_handler()
 
@@ -1878,16 +1889,23 @@ class RoomSummaryRestServlet(ResolveRoomIdMixin, RestServlet):
         # twisted.web.server.Request.args is incorrectly defined as Any | None
         args: dict[bytes, list[bytes]] = request.args  # type: ignore
         remote_room_hosts = parse_strings_from_args(args, "via", required=False)
-        room_id, remote_room_hosts = await self.resolve_room_id(
-            room_identifier,
-            remote_room_hosts,
+        # Synaxis: remote servers are asked as the requester's name (or the
+        # Host's)
+        server_name = (
+            get_domain_from_id(requester_user_id)
+            if requester_user_id is not None
+            else self._hs.get_server_name_for_request(request)
         )
-
-        return 200, await self._room_summary_handler.get_room_summary(
-            requester_user_id,
-            room_id,
-            remote_room_hosts,
-        )
+        with federation_origin(server_name):
+            room_id, remote_room_hosts = await self.resolve_room_id(
+                room_identifier, remote_room_hosts, server_name=server_name
+            )
+            summary = await self._room_summary_handler.get_room_summary(
+                requester_user_id,
+                room_id,
+                remote_room_hosts,
+            )
+        return 200, summary
 
 
 def register_servlets(hs: "HomeServer", http_server: HttpServer) -> None:

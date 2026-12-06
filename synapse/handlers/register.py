@@ -55,7 +55,13 @@ from synapse.replication.http.register import (
     ReplicationPostRegisterActionsServlet,
 )
 from synapse.spam_checker_api import RegistrationBehaviour
-from synapse.types import GUEST_USER_ID_PATTERN, RoomAlias, UserID, create_requester
+from synapse.types import (
+    GUEST_USER_ID_PATTERN,
+    RoomAlias,
+    UserID,
+    create_requester,
+    get_domain_from_id,
+)
 from synapse.types.state import StateFilter
 
 if TYPE_CHECKING:
@@ -499,7 +505,9 @@ class RegistrationHandler:
                     (
                         room,
                         remote_room_hosts,
-                    ) = await room_member_handler.lookup_room_alias(room_alias)
+                    ) = await room_member_handler.lookup_room_alias(
+                        room_alias, server_name=get_domain_from_id(user_id)
+                    )
                     room_id = room.to_string()
 
                     await room_member_handler.update_membership(
@@ -561,7 +569,9 @@ class RegistrationHandler:
                     (
                         room,
                         remote_room_hosts,
-                    ) = await room_member_handler.lookup_room_alias(room_alias)
+                    ) = await room_member_handler.lookup_room_alias(
+                        room_alias, server_name=get_domain_from_id(user_id)
+                    )
                     room_id = room.to_string()
                 else:
                     raise SynapseError(

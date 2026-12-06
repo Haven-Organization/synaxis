@@ -35,6 +35,7 @@ from synapse.api.errors import (
     SynapseError,
 )
 from synapse.appservice import ApplicationService
+from synapse.http.matrixfederationclient import federation_origin
 from synapse.module_api import NOT_SPAM
 from synapse.storage.databases.main.directory import RoomAliasMapping
 from synapse.types import JsonDict, Requester, RoomAlias, get_domain_from_id
@@ -285,10 +286,11 @@ class DirectoryHandler:
         self, room_alias: RoomAlias, server_name: str | None = None
     ) -> JsonDict:
         """Args:
-        server_name: Synaxis: which of our names asks (the Host's, for the
-            client API); it is listed first of our names in `servers`, as a
-            server of its own lists itself first. Defaults to the alias's
-            name if it is one of ours, else the primary.
+        server_name: Synaxis: which of our names asks (the user's, or the
+            Host's); it is listed first of our names in `servers`, as a
+            server of its own lists itself first, and asks remote servers.
+            Defaults to the alias's name if it is one of ours, else the
+            primary.
         """
         room_id = None
         if self.hs.is_mine(room_alias):
@@ -301,13 +303,14 @@ class DirectoryHandler:
                 servers = result.servers
         else:
             try:
-                fed_result: JsonDict | None = await self.federation.make_query(
-                    destination=room_alias.domain,
-                    query_type="directory",
-                    args={"room_alias": room_alias.to_string()},
-                    retry_on_dns_fail=False,
-                    ignore_backoff=True,
-                )
+                with federation_origin(server_name):
+                    fed_result: JsonDict | None = await self.federation.make_query(
+                        destination=room_alias.domain,
+                        query_type="directory",
+                        args={"room_alias": room_alias.to_string()},
+                        retry_on_dns_fail=False,
+                        ignore_backoff=True,
+                    )
             except RequestSendFailed:
                 raise SynapseError(502, "Failed to fetch alias")
             except CodeMessageException as e:

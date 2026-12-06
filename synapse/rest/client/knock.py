@@ -80,7 +80,9 @@ class KnockRoomAliasServlet(RestServlet):
         elif RoomAlias.is_valid(room_identifier):
             handler = self.room_member_handler
             room_alias = RoomAlias.from_string(room_identifier)
-            room_id_obj, remote_room_hosts = await handler.lookup_room_alias(room_alias)
+            room_id_obj, remote_room_hosts = await handler.lookup_room_alias(
+                room_alias, server_name=requester.user.domain
+            )
             room_id = room_id_obj.to_string()
         else:
             raise SynapseError(

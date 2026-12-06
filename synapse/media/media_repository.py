@@ -45,6 +45,7 @@ from synapse.api.errors import (
 )
 from synapse.api.ratelimiting import Ratelimiter
 from synapse.config.repository import ThumbnailRequirement
+from synapse.http.matrixfederationclient import federation_origin
 from synapse.http.server import respond_with_json
 from synapse.http.site import SynapseRequest
 from synapse.logging.context import defer_to_thread
@@ -640,6 +641,20 @@ class MediaRepository:
                 request, responder, media_type, media_length, upload_name
             )
 
+    def _origin_for(
+        self, user_id: str | None, request: SynapseRequest | None
+    ) -> str | None:
+        """Synaxis: which of our names fetches remote media for a request: the
+        requesting user's, else that of the Host asked, as a server of its
+        own would. None (the primary) with a single name."""
+        if len(self.hs.hostnames) == 1:
+            return None
+        if user_id is not None and self.hs.is_mine_id(user_id):
+            return get_domain_from_id(user_id)
+        if request is not None:
+            return self.hs.get_server_name_for_request(request)
+        return None
+
     async def get_remote_media(
         self,
         request: SynapseRequest,
@@ -696,18 +711,19 @@ class MediaRepository:
         # We linearize here to ensure that we don't try and download remote
         # media multiple times concurrently
         key = (server_name, media_id)
-        async with self.remote_media_linearizer.queue(key):
-            responder, media_info = await self._get_remote_media_impl(
-                server_name,
-                media_id,
-                max_timeout_ms,
-                self.download_ratelimiter,
-                ip_address,
-                use_federation_endpoint,
-                allow_authenticated,
-                max_size,
-                bypass_quarantine=bypass_quarantine,
-            )
+        with federation_origin(self._origin_for(user_id, request)):
+            async with self.remote_media_linearizer.queue(key):
+                responder, media_info = await self._get_remote_media_impl(
+                    server_name,
+                    media_id,
+                    max_timeout_ms,
+                    self.download_ratelimiter,
+                    ip_address,
+                    use_federation_endpoint,
+                    allow_authenticated,
+                    max_size,
+                    bypass_quarantine=bypass_quarantine,
+                )
 
         # Check if the media is cached on the client, if so return 304. We need
         # to do this after we have fetched remote media, as we need it to do the
@@ -773,17 +789,18 @@ class MediaRepository:
         # We linearize here to ensure that we don't try and download remote
         # media multiple times concurrently
         key = (server_name, media_id)
-        async with self.remote_media_linearizer.queue(key):
-            responder, media_info = await self._get_remote_media_impl(
-                server_name,
-                media_id,
-                max_timeout_ms,
-                self.download_ratelimiter,
-                ip_address,
-                use_federation,
-                allow_authenticated,
-                max_size,
-            )
+        with federation_origin(self._origin_for(user_id, None)):
+            async with self.remote_media_linearizer.queue(key):
+                responder, media_info = await self._get_remote_media_impl(
+                    server_name,
+                    media_id,
+                    max_timeout_ms,
+                    self.download_ratelimiter,
+                    ip_address,
+                    use_federation,
+                    allow_authenticated,
+                    max_size,
+                )
 
         # Ensure we actually use the responder so that it releases resources
         if responder:

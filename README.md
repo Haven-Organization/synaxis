@@ -100,6 +100,8 @@ additional_server_names:
     extra_well_known_client_content: {}
     default_identity_server: https://id.example.com
     admin_contact: mailto:admin@example.com
+    server_notices:
+      system_mxid_display_name: Example notices
 ```
 
 A missing signing key is generated with `--generate-keys`, as for the primary.
@@ -144,6 +146,8 @@ by default) lets their users see each other's things again:
 | `additional_server_names_shared_profiles` | Profiles, profile updates and device names of other names' users are shown as for one's own |
 | `additional_server_names_shared_media` | Every file is served under every name |
 | `additional_server_names_shared_room_previews` | Users preview and report rooms only other names are in |
+| `additional_server_names_shared_server_notices` | Every name's notices come from the primary's notices user |
+| `additional_server_names_shared_bridges` | Every bridge's protocols are listed and queried for every name's users |
 
 Two more switches, also off by default, separate the names further:
 
@@ -155,6 +159,9 @@ Two more switches, also off by default, separate the names further:
 What other servers see (transaction IDs, device-list stream IDs, key server
 signatures, answers to requests about rooms, users and aliases) is always
 kept per name: mixing it would only show that the names share a deployment.
+Likewise, what a user looks up on other servers (remote media, room
+directories, aliases, room summaries and space hierarchies) is asked as the
+user's own name.
 
 ### Requirements and limits
 
@@ -177,9 +184,20 @@ kept per name: mixing it would only show that the names share a deployment.
   profile lookup across names follows `allow_profile_lookup_over_federation`,
   profile updates in sync (`include_profile_updates_in_sync`) cover only the
   user's own name, and device names across names follow
-  `allow_device_name_lookup_over_federation`. Set `additional_server_names_shared_profiles: true` to treat them as
-  local again.
-- **Server notices** are sent by the primary name's notices user.
+  `allow_device_name_lookup_over_federation`. Set
+  `additional_server_names_shared_profiles: true` to treat them as local
+  again.
+- **Server notices** are sent by each name's own notices user
+  (`@<system_mxid_localpart>:<the user's name>`); the notices user of every
+  name is reserved. A name's `server_notices` mapping may set its own
+  `system_mxid_display_name`, `system_mxid_avatar_url`, `room_name`,
+  `room_avatar_url` and `room_topic`. Set
+  `additional_server_names_shared_server_notices: true` to send every
+  name's notices from the primary's notices user.
+- **Bridges per name.** Users see and query only the bridges (application
+  service protocols, `/thirdparty/...`) whose sender is on their own name.
+  Set `additional_server_names_shared_bridges: true` to show every bridge
+  to everyone.
 - **Finding users by server name.** In the admin users list
   (`GET /_synapse/admin/v2/users`, used by synapse-admin's search box), a
   `name` search containing `@` or `:` matches the whole user ID:

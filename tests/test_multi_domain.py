@@ -3160,3 +3160,181 @@ class MultiDomainClientOptionsTestCase(unittest.HomeserverTestCase):
 
             contact = self.hs.get_auth_blocking()._admin_contact_for(f"@alice:{name}")
             self.assertEqual(contact, f"mailto:admin@{suffix}.example")
+
+
+class MultiDomainServerNoticesTestCase(unittest.HomeserverTestCase):
+    """Each name has its own notices user, unless
+    `additional_server_names_shared_server_notices` is set."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key_path": key_path,
+                "server_notices": {"system_mxid_display_name": "Second notices"},
+            }
+        ]
+        config["server_notices"] = {
+            "system_mxid_localpart": "notices",
+            "system_mxid_display_name": "Primary notices",
+            "room_name": "Notices",
+        }
+        return config
+
+    def _notice_sender(self, localpart: str, name: str) -> tuple[str, str | None]:
+        user_id = self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart=localpart, server_name=name
+            )
+        )
+        manager = self.hs.get_server_notices_manager()
+        event = self.get_success(
+            manager.send_notice(user_id, {"msgtype": "m.text", "body": "hi"})
+        )
+        member = self.get_success(
+            self.hs.get_storage_controllers().state.get_current_state_event(
+                event.room_id, "m.room.member", event.sender
+            )
+        )
+        assert member is not None
+        self.assertTrue(
+            self.get_success(
+                self.hs.get_datastores().main.is_server_notice_room(event.room_id)
+            )
+        )
+        return event.sender, member.content.get("displayname")
+
+    def test_notices_per_name(self) -> None:
+        self.assertEqual(
+            self._notice_sender("alice", PRIMARY),
+            (f"@notices:{PRIMARY}", "Primary notices"),
+        )
+        self.assertEqual(
+            self._notice_sender("bob", SECOND),
+            (f"@notices:{SECOND}", "Second notices"),
+        )
+        # Every name's notices user is reserved
+        self.get_failure(
+            self.hs.get_registration_handler().register_user(
+                localpart="notices", server_name=SECOND
+            ),
+            SynapseError,
+        )
+
+    @unittest.override_config({"additional_server_names_shared_server_notices": True})
+    def test_shared_server_notices(self) -> None:
+        sender, _ = self._notice_sender("bob", SECOND)
+        self.assertEqual(sender, f"@notices:{PRIMARY}")
+
+
+class MultiDomainBridgesTestCase(unittest.HomeserverTestCase):
+    """Users see the bridges (application service protocols) of their own
+    name, unless `additional_server_names_shared_bridges` is set."""
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def _protocols(self, server_name: str) -> list[str]:
+        services = []
+        for name in (PRIMARY, SECOND):
+            service = Mock()
+            service.sender = UserID("bridge", name)
+            service.protocols = {f"net-{name}"}
+            services.append(service)
+        handler = self.hs.get_application_service_handler()
+        handler.store.get_app_services = Mock(return_value=services)  # type: ignore[method-assign]
+
+        async def get_3pe_protocol(service: Mock, protocol: str) -> JsonDict:
+            return {"instances": []}
+
+        handler.appservice_api.get_3pe_protocol = get_3pe_protocol  # type: ignore[method-assign]
+        return sorted(
+            self.get_success(handler.get_3pe_protocols(server_name=server_name))
+        )
+
+    def test_own_bridges_only(self) -> None:
+        self.assertEqual(self._protocols(SECOND), [f"net-{SECOND}"])
+        self.assertEqual(self._protocols(PRIMARY), [f"net-{PRIMARY}"])
+
+    @unittest.override_config({"additional_server_names_shared_bridges": True})
+    def test_shared_bridges(self) -> None:
+        self.assertEqual(
+            self._protocols(SECOND), sorted([f"net-{PRIMARY}", f"net-{SECOND}"])
+        )
+
+
+class MultiDomainOutboundOriginTestCase(unittest.HomeserverTestCase):
+    """Lookups a user makes of remote servers are made as the user's own name,
+    as a server of its own would."""
+
+    servlets = [
+        login.register_servlets,
+        room.register_servlets,
+        directory.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        config["additional_server_names_self_check"] = False
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        user_id = self.get_success(
+            hs.get_registration_handler().register_user(
+                localpart="bob", server_name=SECOND
+            )
+        )
+        self.tok = self.get_success(
+            hs.get_auth_handler().create_access_token_for_user_id(
+                user_id, device_id=None, valid_until_ms=None
+            )
+        )
+        self.origins: list[str | None] = []
+        client = hs.get_federation_client()
+
+        async def make_query(*args: object, **kwargs: object) -> JsonDict:
+            self.origins.append(current_federation_origin())
+            return {"room_id": "!r:remote.example", "servers": ["remote.example"]}
+
+        async def get_public_rooms(*args: object, **kwargs: object) -> JsonDict:
+            self.origins.append(current_federation_origin())
+            return {"chunk": []}
+
+        client.make_query = make_query  # type: ignore[method-assign]
+        client.get_public_rooms = get_public_rooms  # type: ignore[method-assign]
+
+    def test_lookups_as_users_name(self) -> None:
+        alias = urllib.parse.quote("#x:remote.example")
+        channel = self.make_request(
+            "GET", f"/_matrix/client/v3/directory/room/{alias}", access_token=self.tok
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        for method in ("GET", "POST"):
+            channel = self.make_request(
+                method,
+                "/_matrix/client/v3/publicRooms?server=remote.example",
+                b"{}" if method == "POST" else b"",
+                access_token=self.tok,
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+        self.assertEqual(self.origins, [SECOND, SECOND, SECOND])

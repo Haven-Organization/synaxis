@@ -3,8 +3,8 @@
 Status: released in Synaxis 0.1.0 (Synapse v1.166.0). All phases are
 implemented; the full test suite also passes with test users on an additional
 name. It has been tested live with two server names in large federated rooms,
-and runs in production with a single name. Server notices per name (decision 5)
-are still open. A summary for users is in [README.md](README.md).
+and runs in production with two names. A summary for users is in
+[README.md](README.md).
 
 ## Goal
 
@@ -240,10 +240,17 @@ these rules so the call sites stay one-line changes.
   users keep the stock localpart URIs); the `m.login.terms` policy URL, the
   terms fallback page and the MSISDN `submit_url` use the request's name;
   renewal mail goes through the user's name's mail account and app name.
+- User-initiated lookups of remote servers go out as the user's name (or,
+  for requests without a login, the Host's): remote media
+  (`MediaRepository._origin_for`), remote room directories, alias lookups
+  (`DirectoryHandler.get_association(server_name=)`, also for joins and
+  knocks by alias and auto-join), room summaries and hierarchies. This is
+  set around those calls only, not for whole client requests, because
+  background work started during a request inherits the origin.
 - Client-facing settings: an `additional_server_names` entry may override
   `turn_uris`, `turn_shared_secret(_path)`, `turn_username`,
   `turn_password`, `matrix_rtc.transports`, `extra_well_known_client_content`,
-  `default_identity_server` and `admin_contact` (`CLIENT_OPTIONS`,
+  `default_identity_server`, `admin_contact` and some `server_notices` options (`CLIENT_OPTIONS`,
   `MultiDomainConfig.client_option`). TURN and MatrixRTC follow the user's
   name, the well-known the Host's, the admin contact (resource-limit errors
   and notices) the user's.
@@ -405,10 +412,11 @@ Decided 2026-11-29:
    dropped by servers that enforce the ACL; no relaying through an allowed
    name.
 
-Open:
-
-5. Server notices and auto-join: one notices user for every name, or one per
-   name.
+5. Server notices: one notices user per name
+   (`ServerNoticesConfig.mxid_for`), each name's reserved
+   (`is_notices_user`), with optional per-name display name, avatar and room
+   settings; `additional_server_names_shared_server_notices` sends all
+   from the primary's. Auto-join rooms are per name.
 
 
 ## Audit
@@ -619,7 +627,6 @@ would answer (`synapse/federation/transport/server/_base.py`):
   - the module API's `get_qualified_user_id`, which password-provider modules
     use to qualify a bare username: it is synchronous and cannot look up
     which name has the account, so such modules only work for the primary;
-  - server notices (open decision 5);
   - metrics labels, cache names, the replication deployment name;
   - the admin API's listing of a room's local media writes `mxc://<primary>/`
     (the URIs resolve under any name).
