@@ -151,13 +151,20 @@ class ProfileHandler:
             field_names=field_names,
         )
 
-    async def get_profile(self, user_id: str, ignore_backoff: bool = True) -> JsonDict:
+    async def get_profile(
+        self,
+        user_id: str,
+        ignore_backoff: bool = True,
+        requester: UserID | None = None,
+    ) -> JsonDict:
         """
         Get a user's profile as a JSON dictionary.
 
         Args:
             user_id: The user to fetch the profile of.
             ignore_backoff: True to ignore backoff when fetching over federation.
+            requester: Synaxis: the user asking, if any. A user of another of
+                our names gets what a remote server's query would.
 
         Returns:
             A JSON dictionary. For local queries this will include the displayname and avatar_url
@@ -184,6 +191,12 @@ class ProfileHandler:
                 ret[ProfileFields.AVATAR_URL] = profileinfo.avatar_url
             if extra_fields:
                 ret.update(extra_fields)
+
+            if requester is not None and requester.domain != target_user.domain:
+                # Synaxis: as `on_profile_query` answers remote servers, and
+                # without the MSC4426 fields (see the remote case below).
+                for key in MSC4426_FIELDS:
+                    ret.pop(key, None)
 
             return ret
         else:
@@ -1052,6 +1065,20 @@ class ProfileHandler:
                 be found to be in any room the server is in, and therefore the query
                 is denied.
         """
+
+        # Synaxis: a user of another of our names looks up a profile as a
+        # remote server would, so the federation setting applies.
+        if (
+            requester is not None
+            and requester.domain != target_user.domain
+            and self.hs.is_mine(target_user)
+            and not self.hs.config.federation.allow_profile_lookup_over_federation
+        ):
+            raise SynapseError(
+                403,
+                "Profile lookup over federation is disabled on this homeserver",
+                Codes.FORBIDDEN,
+            )
 
         # Implementation of MSC1301: don't allow looking up profiles if the
         # requester isn't in the same room as the target. We expect requester to

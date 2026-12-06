@@ -226,10 +226,28 @@ class E2eKeysHandler:
             failures: dict[str, JsonDict] = {}
             results = {}
             if local_query:
-                local_result = await self.query_local_devices(local_query)
-                for user_id, keys in local_result.items():
-                    if user_id in local_query:
-                        results[user_id] = keys
+                # Synaxis: users of our other names see device names only as a
+                # remote server would (`allow_device_name_lookup_over_federation`).
+                own = get_domain_from_id(from_user_id)
+                same = {
+                    u: d for u, d in local_query.items() if get_domain_from_id(u) == own
+                }
+                other = {u: d for u, d in local_query.items() if u not in same}
+                for query, include_displaynames in (
+                    (same, True),
+                    (
+                        other,
+                        self.config.federation.allow_device_name_lookup_over_federation,
+                    ),
+                ):
+                    if not query:
+                        continue
+                    local_result = await self.query_local_devices(
+                        query, include_displaynames=include_displaynames
+                    )
+                    for user_id, keys in local_result.items():
+                        if user_id in query:
+                            results[user_id] = keys
 
             # Get cached cross-signing keys
             cross_signing_keys = await self.get_cross_signing_keys_from_cache(

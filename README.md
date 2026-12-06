@@ -136,6 +136,11 @@ A misconfigured proxy is caught early instead of failing silently:
 - **The user directory is separate per name.** Each name lists its own users
   and finds the other names' users the way it finds remote users, through
   shared rooms.
+- **Other names' users are treated as remote** for profiles and devices: a
+  profile lookup across names follows `allow_profile_lookup_over_federation`,
+  profile updates in sync (`include_profile_updates_in_sync`) cover only the
+  user's own name, and device names across names follow
+  `allow_device_name_lookup_over_federation`.
 - **Server notices** are sent by the primary name's notices user.
 - **Finding users by server name.** In the admin users list
   (`GET /_synapse/admin/v2/users`, used by synapse-admin's search box), a

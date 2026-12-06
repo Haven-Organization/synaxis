@@ -179,7 +179,7 @@ class ProfileRestServlet(RestServlet):
         user = UserID.from_string(user_id)
         await self.profile_handler.check_profile_query_allowed(user, requester_user)
 
-        ret = await self.profile_handler.get_profile(user_id)
+        ret = await self.profile_handler.get_profile(user_id, requester=requester_user)
 
         return 200, ret
 

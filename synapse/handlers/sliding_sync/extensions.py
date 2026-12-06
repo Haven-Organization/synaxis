@@ -49,6 +49,7 @@ from synapse.types import (
     StreamToken,
     ThreadSubscriptionsToken,
     UserID,
+    get_domain_from_id,
 )
 from synapse.types.handlers.sliding_sync import (
     HaveSentRoomFlag,
@@ -91,6 +92,7 @@ class SlidingSyncExtensionHandler:
         self._enable_thread_subscriptions = hs.config.experimental.msc4306_enabled
         self._enable_sticky_events = hs.config.experimental.msc4354_enabled
         self._enable_profiles = hs.config.server.include_profile_updates_in_sync
+        self._is_mine_id = hs.is_mine_id
 
     @trace
     async def get_extensions_response(
@@ -1468,6 +1470,16 @@ class SlidingSyncExtensionHandler:
             actual_lists=actual_lists,
         )
 
+        # Synaxis: users of our other names count as remote, as they would on
+        # a server of their own: their profiles are not pushed down.
+        own = sync_config.user.domain
+
+        def keep(other: str) -> bool:
+            return not self._is_mine_id(other) or get_domain_from_id(other) == own
+
+        profile_user_ids = {u for u in profile_user_ids if keep(u)}
+        lazy_profile_user_ids = {u for u in lazy_profile_user_ids if keep(u)}
+
         if from_token is None:
             # Initial sync
             return SlidingSyncResult.Extensions.ProfilesExtension(
@@ -1485,6 +1497,7 @@ class SlidingSyncExtensionHandler:
             user_id=user_id,
             field_names=fields,
         )
+        updates = [update for update in updates if keep(update.user_id)]
 
         # Set of users that just joined their first room that we share with them
         joined_room_user_ids: set[str] = set()

@@ -280,6 +280,12 @@ these rules so the call sites stay one-line changes.
 - The user directory is separate per name: each name treats only its own users
   as local, and finds the other names' users the way it finds remote users
   (through shared rooms).
+- Profiles and devices across names follow the federation rules: a profile
+  lookup from another name obeys `allow_profile_lookup_over_federation` and
+  drops MSC4426 fields; profile updates in sync and in the sliding sync
+  profiles extension cover only the syncing user's name; `/keys/query`
+  includes device names of another name's users only with
+  `allow_device_name_lookup_over_federation`.
 
 ### Storage
 

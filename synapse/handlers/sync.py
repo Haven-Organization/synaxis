@@ -86,6 +86,7 @@ from synapse.types import (
     StreamKeyType,
     StreamToken,
     UserID,
+    get_domain_from_id,
     is_compliant_user_id,
 )
 from synapse.types.state import StateFilter
@@ -2712,6 +2713,10 @@ class SyncHandler:
         """
         # Currently, limited to only local profiles, so filter remote servers out
         user_ids = await self.store.get_local_users_who_share_room_with_user(user_id)
+        # Synaxis: users of our other names count as remote here, as they
+        # would on a server of their own.
+        own = get_domain_from_id(user_id)
+        user_ids = {u for u in user_ids if get_domain_from_id(u) == own}
         # Ensure we're in the list even if we don't belong to any rooms
         user_ids.add(user_id)
         if include_users:
@@ -2760,6 +2765,12 @@ class SyncHandler:
             return
 
         user_id = sync_config.user.to_string()
+        # Synaxis: users of our other names count as remote (see above)
+        own = sync_config.user.domain
+
+        def is_own(other: str) -> bool:
+            return get_domain_from_id(other) == own
+
         since_token = sync_result_builder.since_token
         now_token = sync_result_builder.now_token
 
@@ -2773,21 +2784,21 @@ class SyncHandler:
             include_users = set()
             # invited
             for invited in sync_result_builder.invited:
-                if self._is_mine_id(invited.invite.sender):
+                if is_own(invited.invite.sender):
                     include_users.add(invited.invite.sender)
             # joined
             for joined in sync_result_builder.joined:
                 for sender in joined.lazy_loading_members_user_ids():
-                    if self._is_mine_id(sender):
+                    if is_own(sender):
                         include_users.add(sender)
             # knocked
             for knocked in sync_result_builder.knocked:
-                if self._is_mine_id(knocked.knock.sender):
+                if is_own(knocked.knock.sender):
                     include_users.add(knocked.knock.sender)
             # archived
             for archived in sync_result_builder.archived:
                 for timeline_event in archived.timeline.events:
-                    if self._is_mine_id(timeline_event.event.sender):
+                    if is_own(timeline_event.event.sender):
                         include_users.add(timeline_event.event.sender)
 
         if since_token is None:
@@ -2805,6 +2816,7 @@ class SyncHandler:
             user_id=user_id,
             field_names=profile_fields,
         )
+        updates = [update for update in updates if is_own(update.user_id)]
 
         left_room_user_ids = {
             update.user_id

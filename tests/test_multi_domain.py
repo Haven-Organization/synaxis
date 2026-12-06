@@ -48,6 +48,7 @@ from synapse.rest.client import (
     delayed_events,
     directory,
     filter,
+    keys,
     login,
     media,
     openid,
@@ -61,7 +62,13 @@ from synapse.rest.key.v2.local_key_resource import LocalKey
 from synapse.rest.well_known import well_known_resource
 from synapse.server import HomeServer
 from synapse.storage.keys import FetchKeyResult
-from synapse.types import JsonDict, RoomAlias, UserID, get_domain_from_id
+from synapse.types import (
+    JsonDict,
+    RoomAlias,
+    UserID,
+    create_requester,
+    get_domain_from_id,
+)
 from synapse.util.clock import Clock
 from synapse.util.duration import Duration
 
@@ -2574,3 +2581,137 @@ class MultiDomainUrlPreviewTestCase(unittest.TestCase):
         self.assertEqual(for_user(PRIMARY)["og:image"], f"mxc://{PRIMARY}/abc")
         self.assertEqual(for_user(SECOND)["og:image"], f"mxc://{SECOND}/abc")
         self.assertEqual(for_user(SECOND)["og:title"], "t")
+
+
+class MultiDomainUserInfoTestCase(unittest.HomeserverTestCase):
+    """Users of another of our names see profiles, profile updates and device
+    names as a remote server's users would."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+        profile.register_servlets,
+        keys.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        handler = hs.get_registration_handler()
+        auth = hs.get_auth_handler()
+        self.users: dict[str, str] = {}
+        self.toks: dict[str, str] = {}
+        for localpart, name in (
+            ("alice", PRIMARY),
+            ("carol", PRIMARY),
+            ("bob", SECOND),
+        ):
+            user_id = self.get_success(
+                handler.register_user(localpart=localpart, server_name=name)
+            )
+            self.users[localpart] = user_id
+            self.get_success(
+                hs.get_device_handler().check_device_registered(
+                    user_id, "DEV", "Secret laptop"
+                )
+            )
+            self.toks[localpart] = self.get_success(
+                auth.create_access_token_for_user_id(
+                    user_id, device_id="DEV", valid_until_ms=None
+                )
+            )
+        room_id = self.helper.create_room_as(
+            self.users["alice"], tok=self.toks["alice"]
+        )
+        for localpart in ("carol", "bob"):
+            self.helper.join(room_id, self.users[localpart], tok=self.toks[localpart])
+
+    @unittest.override_config({"allow_profile_lookup_over_federation": False})
+    def test_profile_lookup_follows_federation_setting(self) -> None:
+        for localpart, code in (("carol", 200), ("bob", 403)):
+            channel = self.make_request(
+                "GET",
+                f"/_matrix/client/v3/profile/{self.users['alice']}",
+                access_token=self.toks[localpart],
+            )
+            self.assertEqual(channel.code, code, channel.json_body)
+
+    @unittest.override_config({"include_profile_updates_in_sync": True})
+    def test_profile_updates_in_sync_own_name_only(self) -> None:
+        self.get_success(
+            self.hs.get_profile_handler().set_field(
+                target_user=UserID.from_string(self.users["alice"]),
+                requester=create_requester(self.users["alice"]),
+                field_name="m.status",
+                new_value={"text": "hi"},
+            )
+        )
+        from synapse.api.filtering import FilterCollection
+
+        from tests.handlers.test_sync import (
+            generate_request_key,
+            generate_sync_config,
+        )
+
+        def updates(localpart: str) -> set[str]:
+            user_id = self.users[localpart]
+            result = self.get_success(
+                self.hs.get_sync_handler().wait_for_sync_for_user(
+                    create_requester(user_id),
+                    sync_config=generate_sync_config(
+                        user_id=user_id,
+                        filter_collection=FilterCollection(
+                            hs=self.hs,
+                            filter_json={
+                                "org.matrix.msc4429.profile_fields": {
+                                    "ids": ["m.status"]
+                                }
+                            },
+                        ),
+                    ),
+                    request_key=generate_request_key(),
+                )
+            )
+            return set(result.profile_updates)
+
+        self.assertIn(self.users["alice"], updates("carol"))
+        self.assertNotIn(self.users["alice"], updates("bob"))
+
+    def test_device_names_hidden_from_other_names(self) -> None:
+        def device(localpart: str) -> JsonDict:
+            channel = self.make_request(
+                "POST",
+                "/_matrix/client/v3/keys/query",
+                {"device_keys": {self.users["alice"]: []}},
+                access_token=self.toks[localpart],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            return channel.json_body["device_keys"][self.users["alice"]]
+
+        alice = self.users["alice"]
+        self.get_success(
+            self.hs.get_datastores().main.set_e2e_device_keys(
+                alice,
+                "DEV",
+                self.clock.time_msec(),
+                {
+                    "user_id": alice,
+                    "device_id": "DEV",
+                    "algorithms": ["m.olm.v1.curve25519-aes-sha2"],
+                    "keys": {"ed25519:DEV": "key"},
+                    "signatures": {},
+                },
+            )
+        )
+        own = device("carol")["DEV"]
+        self.assertEqual(own["unsigned"]["device_display_name"], "Secret laptop")
+        other = device("bob")["DEV"]
+        self.assertNotIn("device_display_name", other.get("unsigned", {}))
