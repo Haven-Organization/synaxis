@@ -2272,12 +2272,14 @@ class MultiDomainEmailTestCase(unittest.HomeserverTestCase):
 
 class MultiDomainLocalAliasesTestCase(unittest.HomeserverTestCase):
     """A room's local addresses list only the requester's own name's aliases,
-    unless `additional_server_names_list_all_local_aliases` is set."""
+    unless `additional_server_names_list_all_local_aliases` is set; users
+    create and delete aliases on their own name only."""
 
     servlets = [
         admin.register_servlets,
         login.register_servlets,
         room.register_servlets,
+        directory.register_servlets,
     ]
 
     def default_config(self) -> JsonDict:
@@ -2326,6 +2328,31 @@ class MultiDomainLocalAliasesTestCase(unittest.HomeserverTestCase):
     def test_own_name_only(self) -> None:
         self.assertEqual(self._aliases(PRIMARY), [f"#hall:{PRIMARY}"])
         self.assertEqual(self._aliases(SECOND), [f"#hall:{SECOND}"])
+
+    def _put_alias(self, name: str, alias: str, tok: str | None = None) -> int:
+        channel = self.make_request(
+            "PUT",
+            f"/_matrix/client/v3/directory/room/{urllib.parse.quote(alias)}",
+            {"room_id": self.room_id},
+            access_token=tok or self.toks[name],
+        )
+        return channel.code
+
+    def test_aliases_on_own_name_only(self) -> None:
+        # Creating or deleting an alias on another name is refused as non-local
+        self.assertEqual(self._put_alias(SECOND, f"#x:{PRIMARY}"), 400)
+        self.assertEqual(self._put_alias(SECOND, f"#x:{SECOND}"), 200)
+        alias = urllib.parse.quote(f"#hall:{PRIMARY}")
+        channel = self.make_request(
+            "DELETE",
+            f"/_matrix/client/v3/directory/room/{alias}",
+            access_token=self.toks[SECOND],
+        )
+        self.assertEqual(channel.code, 400, channel.json_body)
+        # Server admins manage every name
+        self.register_user("admin", "pass", admin=True)
+        admin_tok = self.login("admin", "pass")
+        self.assertEqual(self._put_alias(PRIMARY, f"#y:{SECOND}", admin_tok), 200)
 
     @unittest.override_config({"additional_server_names_list_all_local_aliases": True})
     def test_list_all(self) -> None:

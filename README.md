@@ -157,7 +157,8 @@ A misconfigured proxy is caught early instead of failing silently:
   `additional_server_names_list_all_local_aliases: true` to list the
   aliases on every name instead. Published addresses (the room's canonical
   alias and alternative aliases) are room state and visible to everyone, as
-  in stock Synapse.
+  in stock Synapse. Users create and delete aliases on their own name only;
+  server admins manage every name's aliases.
 - **A public room directory per name.** Each name lists its own rooms, to
   its users, to visitors of its host and to other servers, so comparing two
   names' directories does not reveal that they share a deployment. A room

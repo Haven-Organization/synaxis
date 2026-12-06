@@ -149,6 +149,11 @@ class DirectoryHandler:
             # users when creating an alias (e.g. being in the room).
             is_admin = await self.auth.is_server_admin(requester)
 
+            # Synaxis: users create aliases on their own name only, as on a
+            # server of their own. Server admins manage every name.
+            if not is_admin and room_alias.domain != requester.user.domain:
+                raise SynapseError(400, "Room alias must be local")
+
             if (self.require_membership and check_membership) and not is_admin:
                 rooms_for_user = await self.store.get_rooms_for_user(user_id)
                 if room_id not in rooms_for_user:
@@ -211,6 +216,12 @@ class DirectoryHandler:
             SynapseError: if the alias belongs to an AS
         """
         user_id = requester.user.to_string()
+
+        # Synaxis: as for creating; see `create_association`.
+        if room_alias.domain != requester.user.domain and not (
+            await self.auth.is_server_admin(requester)
+        ):
+            raise SynapseError(400, "Room alias must be local")
 
         try:
             can_delete = await self._user_can_delete_alias(room_alias, requester)

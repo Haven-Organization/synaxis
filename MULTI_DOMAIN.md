@@ -248,6 +248,9 @@ these rules so the call sites stay one-line changes.
   `additional_server_names_list_all_local_aliases: true` lists every name's
   aliases, as stock Synapse lists all local ones. With no additional names
   nothing is filtered.
+- Creating or deleting an alias on another of our names than the user's is
+  refused as "Room alias must be local", as a separate server would; server
+  admins are exempt, and appservices keep their namespaces.
 - `/publicRooms` (client and federation) lists the directory of one name:
   on the client API the `server` asked for if it is one of ours, else the
   requester's name, else the Host's name; over federation the request's
