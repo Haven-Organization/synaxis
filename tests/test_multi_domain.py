@@ -7,6 +7,7 @@
 
 """Synaxis: one deployment serving several server names (MULTI_DOMAIN.md)."""
 
+import json
 import urllib.parse
 from typing import Callable
 from unittest.mock import AsyncMock, Mock
@@ -2547,3 +2548,29 @@ class MultiDomainDeviceListStreamTestCase(unittest.HomeserverTestCase):
             result = self.get_success(handler.on_federation_query_user_devices(user_id))
             self.assertLess(0, result["stream_id"] - offsets[name])
             self.assertLess(result["stream_id"] - offsets[name], 100)
+
+
+class MultiDomainUrlPreviewTestCase(unittest.TestCase):
+    """URL preview images are given in mxc URIs on the user's own name."""
+
+    def test_image_on_users_name(self) -> None:
+        from types import SimpleNamespace
+
+        from synapse.media.url_previewer import UrlPreviewer
+
+        previewer = SimpleNamespace(server_name=PRIMARY)
+        og = canonicaljson.encode_canonical_json(
+            {"og:title": "t", "og:image": f"mxc://{PRIMARY}/abc"}
+        )
+
+        def for_user(name: str) -> JsonDict:
+            out = UrlPreviewer._for_user(
+                previewer,  # type: ignore[arg-type]
+                og,
+                UserID("alice", name),
+            )
+            return json.loads(out)
+
+        self.assertEqual(for_user(PRIMARY)["og:image"], f"mxc://{PRIMARY}/abc")
+        self.assertEqual(for_user(SECOND)["og:image"], f"mxc://{SECOND}/abc")
+        self.assertEqual(for_user(SECOND)["og:title"], "t")

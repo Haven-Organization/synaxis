@@ -52,7 +52,7 @@ from synapse.types import JsonDict, UserID
 from synapse.util.async_helpers import ObservableDeferred
 from synapse.util.caches.expiringcache import ExpiringCache
 from synapse.util.duration import Duration
-from synapse.util.json import json_encoder
+from synapse.util.json import json_decoder, json_encoder
 from synapse.util.stringutils import random_string
 
 if TYPE_CHECKING:
@@ -260,7 +260,24 @@ class UrlPreviewer:
         else:
             logger.info("Returning cached response")
 
-        return await make_deferred_yieldable(observable.observe())
+        og = await make_deferred_yieldable(observable.observe())
+        return self._for_user(og, user)
+
+    def _for_user(self, og: bytes, user: UserID) -> bytes:
+        """Synaxis: previews are built and cached once for everyone, with the
+        primary's name in the mxc URI of their image. Give each user the URI on
+        their own name instead (any of our names serves the same local media),
+        so that previews do not show another of our names."""
+        if user.domain == self.server_name:
+            return og
+        prefix = f"mxc://{self.server_name}/"
+        if prefix.encode() not in og:
+            return og
+        data = json_decoder.decode(og.decode("utf8"))
+        image = data.get("og:image")
+        if isinstance(image, str) and image.startswith(prefix):
+            data["og:image"] = f"mxc://{user.domain}/" + image[len(prefix) :]
+        return json_encoder.encode(data).encode("utf8")
 
     async def _do_preview(self, url: str, user: UserID, ts: int) -> bytes:
         """Check the db, and download the URL and build a preview
