@@ -55,6 +55,7 @@ from synapse.rest.client import (
     openid,
     profile,
     register,
+    reporting,
     room,
     user_directory,
 )
@@ -2488,6 +2489,10 @@ class MultiDomainLocalAliasesTestCase(unittest.HomeserverTestCase):
         admin_tok = self.login("admin", "pass")
         self.assertEqual(self._put_alias(PRIMARY, f"#y:{SECOND}", admin_tok), 200)
 
+    @unittest.override_config({"additional_server_names_aliases_on_any_name": True})
+    def test_aliases_on_any_name_setting(self) -> None:
+        self.assertEqual(self._put_alias(SECOND, f"#x:{PRIMARY}"), 200)
+
     @unittest.override_config({"additional_server_names_list_all_local_aliases": True})
     def test_list_all(self) -> None:
         expected = sorted([f"#hall:{PRIMARY}", f"#hall:{SECOND}"])
@@ -2811,7 +2816,23 @@ class MultiDomainUserInfoTestCase(unittest.HomeserverTestCase):
         self.assertIn(self.users["alice"], updates("carol"))
         self.assertNotIn(self.users["alice"], updates("bob"))
 
-    def test_device_names_hidden_from_other_names(self) -> None:
+    @unittest.override_config(
+        {
+            "additional_server_names_shared_profiles": True,
+            "allow_profile_lookup_over_federation": False,
+            "include_profile_updates_in_sync": True,
+        }
+    )
+    def test_shared_profiles_setting(self) -> None:
+        channel = self.make_request(
+            "GET",
+            f"/_matrix/client/v3/profile/{self.users['alice']}",
+            access_token=self.toks["bob"],
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        self.test_device_names_hidden_from_other_names(shared=True)
+
+    def test_device_names_hidden_from_other_names(self, shared: bool = False) -> None:
         def device(localpart: str) -> JsonDict:
             channel = self.make_request(
                 "POST",
@@ -2840,7 +2861,10 @@ class MultiDomainUserInfoTestCase(unittest.HomeserverTestCase):
         own = device("carol")["DEV"]
         self.assertEqual(own["unsigned"]["device_display_name"], "Secret laptop")
         other = device("bob")["DEV"]
-        self.assertNotIn("device_display_name", other.get("unsigned", {}))
+        if shared:
+            self.assertEqual(other["unsigned"]["device_display_name"], "Secret laptop")
+        else:
+            self.assertNotIn("device_display_name", other.get("unsigned", {}))
 
 
 class MultiDomainConsentUriTestCase(unittest.HomeserverTestCase):
@@ -2962,3 +2986,79 @@ class MultiDomainStrictHostsTestCase(unittest.HomeserverTestCase):
         self.assertEqual(self._whoami(token, PRIMARY), 401)
         # Unknown hosts are not refused
         self.assertEqual(self._whoami(token, "unknown.example"), 200)
+
+
+class MultiDomainRoomPreviewTestCase(unittest.HomeserverTestCase):
+    """Users preview and report only rooms their own name has been in, unless
+    `additional_server_names_shared_room_previews` is set."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+        reporting.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        handler = hs.get_registration_handler()
+        auth = hs.get_auth_handler()
+        self.toks: dict[str, str] = {}
+        for localpart, name in (
+            ("alice", PRIMARY),
+            ("carol", PRIMARY),
+            ("bob", SECOND),
+        ):
+            user_id = self.get_success(
+                handler.register_user(localpart=localpart, server_name=name)
+            )
+            self.toks[localpart] = self.get_success(
+                auth.create_access_token_for_user_id(
+                    user_id, device_id=None, valid_until_ms=None
+                )
+            )
+        self.room_id = self.helper.create_room_as(
+            f"@alice:{PRIMARY}",
+            is_public=True,
+            tok=self.toks["alice"],
+            extra_content={
+                "initial_state": [
+                    {
+                        "type": "m.room.history_visibility",
+                        "state_key": "",
+                        "content": {"history_visibility": "world_readable"},
+                    }
+                ]
+            },
+        )
+
+    def _codes(self, localpart: str) -> tuple[int, int]:
+        messages = self.make_request(
+            "GET",
+            f"/_matrix/client/v3/rooms/{self.room_id}/messages?dir=b",
+            access_token=self.toks[localpart],
+        ).code
+        report = self.make_request(
+            "POST",
+            f"/_matrix/client/v3/rooms/{self.room_id}/report",
+            {"reason": "x"},
+            access_token=self.toks[localpart],
+        ).code
+        return messages, report
+
+    def test_previews_own_name_only(self) -> None:
+        # carol is not in the room, but her name is
+        self.assertEqual(self._codes("carol"), (200, 200))
+        self.assertEqual(self._codes("bob"), (403, 404))
+
+    @unittest.override_config({"additional_server_names_shared_room_previews": True})
+    def test_shared_room_previews(self) -> None:
+        self.assertEqual(self._codes("bob"), (200, 200))

@@ -151,7 +151,11 @@ class DirectoryHandler:
 
             # Synaxis: users create aliases on their own name only, as on a
             # server of their own. Server admins manage every name.
-            if not is_admin and room_alias.domain != requester.user.domain:
+            if (
+                not is_admin
+                and room_alias.domain != requester.user.domain
+                and not self.config.multi_domain.aliases_on_any_name
+            ):
                 raise SynapseError(400, "Room alias must be local")
 
             if (self.require_membership and check_membership) and not is_admin:
@@ -218,8 +222,10 @@ class DirectoryHandler:
         user_id = requester.user.to_string()
 
         # Synaxis: as for creating; see `create_association`.
-        if room_alias.domain != requester.user.domain and not (
-            await self.auth.is_server_admin(requester)
+        if (
+            room_alias.domain != requester.user.domain
+            and not self.config.multi_domain.aliases_on_any_name
+            and not await self.auth.is_server_admin(requester)
         ):
             raise SynapseError(400, "Room alias must be local")
 

@@ -145,7 +145,9 @@ class BaseAuth(ABC):
                 room_id, requester, allow_departed_users=allow_departed_users
             )
         except AuthError:
-            if await self._is_world_readable(room_id):
+            if await self._is_world_readable(room_id) and await self._name_may_preview(
+                room_id, requester
+            ):
                 return Membership.JOIN, None
             raise AuthError(
                 403,
@@ -162,6 +164,21 @@ class BaseAuth(ABC):
             return Membership.JOIN, None
 
         return membership, member_event_id
+
+    async def _name_may_preview(self, room_id: str, requester: Requester) -> bool:
+        """Synaxis: whether a user may preview a world-readable room they are
+        not in. Only if their own name has been in the room, as a server of
+        its own could not preview it otherwise (there is no federated
+        peeking), unless `additional_server_names_shared_room_previews` is
+        set. Server announcement rooms are read by users of every name."""
+        multi_domain = self.hs.config.multi_domain
+        if not multi_domain.additional_server_names or (
+            multi_domain.shared_room_previews
+        ):
+            return True
+        if await self.store.has_host_membership(room_id, requester.user.domain):
+            return True
+        return await self._is_server_announcement_room(room_id)
 
     async def _is_world_readable(self, room_id: str) -> bool:
         """Whether the room's history is visible to anyone."""

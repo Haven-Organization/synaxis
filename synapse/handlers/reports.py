@@ -115,6 +115,18 @@ class ReportsHandler:
         room = await self._store.get_room(room_id)
         if room is None:
             raise NotFoundError("Room does not exist")
+        # Synaxis: a room the reporter's name has never been in is unknown to
+        # it, as on a server of its own, unless
+        # `additional_server_names_shared_room_previews` is set.
+        multi_domain = self._hs.config.multi_domain
+        if (
+            multi_domain.additional_server_names
+            and not multi_domain.shared_room_previews
+            and not await self._store.has_host_membership(
+                room_id, requester.user.domain
+            )
+        ):
+            raise NotFoundError("Room does not exist")
 
         await self._store.add_room_report(
             room_id=room_id,

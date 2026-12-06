@@ -140,7 +140,8 @@ A misconfigured proxy is caught early instead of failing silently:
   profile lookup across names follows `allow_profile_lookup_over_federation`,
   profile updates in sync (`include_profile_updates_in_sync`) cover only the
   user's own name, and device names across names follow
-  `allow_device_name_lookup_over_federation`.
+  `allow_device_name_lookup_over_federation`. Set `additional_server_names_shared_profiles: true` to treat them as
+  local again.
 - **Server notices** are sent by the primary name's notices user.
 - **Finding users by server name.** In the admin users list
   (`GET /_synapse/admin/v2/users`, used by synapse-admin's search box), a
@@ -163,7 +164,9 @@ A misconfigured proxy is caught early instead of failing silently:
   aliases on every name instead. Published addresses (the room's canonical
   alias and alternative aliases) are room state and visible to everyone, as
   in stock Synapse. Users create and delete aliases on their own name only;
-  server admins manage every name's aliases.
+  server admins manage every name's aliases. Set
+  `additional_server_names_aliases_on_any_name: true` to let users use any
+  name.
 - **Accounts tied to their name's hosts (optional).** By default an account
   works through any of your names' hosts, and a bare username on one name's
   host logs into the only account of that username on another. Set
@@ -180,6 +183,12 @@ A misconfigured proxy is caught early instead of failing silently:
   as on a separate server. URL preview images, shared by all names, are
   served under any. Set `additional_server_names_shared_media: true` to
   serve every file under every name.
+- **Room previews per name.** A user can preview (read without joining) a
+  world-readable room, or report a room, only if a user of their own name
+  has been in it, as on a separate server, which has no way to peek into
+  rooms it is not in. Server announcement rooms are readable from every
+  name. Set `additional_server_names_shared_room_previews: true` to let
+  every name's users preview and report any local room.
 - **A public room directory per name.** Each name lists its own rooms, to
   its users, to visitors of its host and to other servers, so comparing two
   names' directories does not reveal that they share a deployment. A room

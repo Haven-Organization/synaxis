@@ -229,8 +229,11 @@ class E2eKeysHandler:
                 # Synaxis: users of our other names see device names only as a
                 # remote server would (`allow_device_name_lookup_over_federation`).
                 own = get_domain_from_id(from_user_id)
+                shared = self.config.multi_domain.shared_profiles
                 same = {
-                    u: d for u, d in local_query.items() if get_domain_from_id(u) == own
+                    u: d
+                    for u, d in local_query.items()
+                    if shared or get_domain_from_id(u) == own
                 }
                 other = {u: d for u, d in local_query.items() if u not in same}
                 for query, include_displaynames in (

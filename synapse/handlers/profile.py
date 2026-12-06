@@ -192,7 +192,11 @@ class ProfileHandler:
             if extra_fields:
                 ret.update(extra_fields)
 
-            if requester is not None and requester.domain != target_user.domain:
+            if (
+                requester is not None
+                and requester.domain != target_user.domain
+                and not self.hs.config.multi_domain.shared_profiles
+            ):
                 # Synaxis: as `on_profile_query` answers remote servers, and
                 # without the MSC4426 fields (see the remote case below).
                 for key in MSC4426_FIELDS:
@@ -1072,6 +1076,7 @@ class ProfileHandler:
             requester is not None
             and requester.domain != target_user.domain
             and self.hs.is_mine(target_user)
+            and not self.hs.config.multi_domain.shared_profiles
             and not self.hs.config.federation.allow_profile_lookup_over_federation
         ):
             raise SynapseError(

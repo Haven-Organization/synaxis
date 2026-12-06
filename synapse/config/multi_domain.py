@@ -263,9 +263,7 @@ class MultiDomainConfig(Config):
         # Let users create and delete aliases on any of our names.
         self.aliases_on_any_name = flag("additional_server_names_aliases_on_any_name")
         # Previews (peeking) and reports of rooms only other names are in.
-        self.shared_room_previews = flag(
-            "additional_server_names_shared_room_previews"
-        )
+        self.shared_room_previews = flag("additional_server_names_shared_room_previews")
 
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(

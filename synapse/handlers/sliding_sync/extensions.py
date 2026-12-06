@@ -93,6 +93,7 @@ class SlidingSyncExtensionHandler:
         self._enable_sticky_events = hs.config.experimental.msc4354_enabled
         self._enable_profiles = hs.config.server.include_profile_updates_in_sync
         self._is_mine_id = hs.is_mine_id
+        self._shared_profiles = hs.config.multi_domain.shared_profiles
 
     @trace
     async def get_extensions_response(
@@ -1475,7 +1476,11 @@ class SlidingSyncExtensionHandler:
         own = sync_config.user.domain
 
         def keep(other: str) -> bool:
-            return not self._is_mine_id(other) or get_domain_from_id(other) == own
+            return (
+                self._shared_profiles
+                or not self._is_mine_id(other)
+                or get_domain_from_id(other) == own
+            )
 
         profile_user_ids = {u for u in profile_user_ids if keep(u)}
         lazy_profile_user_ids = {u for u in lazy_profile_user_ids if keep(u)}

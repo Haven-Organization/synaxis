@@ -2715,8 +2715,9 @@ class SyncHandler:
         user_ids = await self.store.get_local_users_who_share_room_with_user(user_id)
         # Synaxis: users of our other names count as remote here, as they
         # would on a server of their own.
-        own = get_domain_from_id(user_id)
-        user_ids = {u for u in user_ids if get_domain_from_id(u) == own}
+        if not self.hs_config.multi_domain.shared_profiles:
+            own = get_domain_from_id(user_id)
+            user_ids = {u for u in user_ids if get_domain_from_id(u) == own}
         # Ensure we're in the list even if we don't belong to any rooms
         user_ids.add(user_id)
         if include_users:
@@ -2768,7 +2769,11 @@ class SyncHandler:
         # Synaxis: users of our other names count as remote (see above)
         own = sync_config.user.domain
 
+        shared = self.hs_config.multi_domain.shared_profiles
+
         def is_own(other: str) -> bool:
+            if shared:
+                return self._is_mine_id(other)
             return get_domain_from_id(other) == own
 
         since_token = sync_result_builder.since_token
