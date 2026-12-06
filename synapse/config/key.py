@@ -145,6 +145,9 @@ class KeyConfig(Config):
 
         suppress_key_server_warning = config.get("suppress_key_server_warning", False)
         key_server_signing_keys_path = config.get("key_server_signing_keys_path")
+        # Synaxis: without keys of its own, the key server signs as whichever
+        # of our names a request is sent to (`RemoteKey.query_keys`).
+        self.key_server_signing_keys_set = bool(key_server_signing_keys_path)
         if key_server_signing_keys_path:
             self.key_server_signing_keys = self.read_signing_keys(
                 key_server_signing_keys_path, "key_server_signing_keys_path"

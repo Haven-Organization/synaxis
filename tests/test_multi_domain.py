@@ -59,6 +59,7 @@ from synapse.rest.key.v2 import KeyResource
 from synapse.rest.key.v2.local_key_resource import LocalKey
 from synapse.rest.well_known import well_known_resource
 from synapse.server import HomeServer
+from synapse.storage.keys import FetchKeyResult
 from synapse.types import JsonDict, RoomAlias, UserID, get_domain_from_id
 from synapse.util.clock import Clock
 from synapse.util.duration import Duration
@@ -268,6 +269,57 @@ class MultiDomainTestCase(unittest.FederatingHomeserverTestCase):
             shorthand=False,
             custom_headers=[("Host", host)],
         )
+
+    def test_notary_signs_as_the_name_asked(self) -> None:
+        """Key queries for other servers are signed as the name whose host
+        they were sent to, not always as the primary."""
+        remote_key = signedjson.key.generate_signing_key("r1")
+        key_id = f"ed25519:{remote_key.version}"
+        valid_until = self.clock.time_msec() + 3_600_000
+        response = signedjson.sign.sign_json(
+            {
+                "server_name": "remote.example",
+                "valid_until_ts": valid_until,
+                "verify_keys": {
+                    key_id: {
+                        "key": encode_verify_key_base64(get_verify_key(remote_key))
+                    }
+                },
+                "old_verify_keys": {},
+            },
+            "remote.example",
+            remote_key,
+        )
+        self.get_success(
+            self.hs.get_datastores().main.store_server_keys_response(
+                "remote.example",
+                "remote.example",
+                self.clock.time_msec(),
+                {
+                    key_id: FetchKeyResult(
+                        verify_key=get_verify_key(remote_key),
+                        valid_until_ts=valid_until,
+                    )
+                },
+                response,
+            )
+        )
+        for host, name, key in (
+            (PRIMARY, PRIMARY, self.primary_key),
+            ("matrix.second.example", SECOND, self.second_key),
+        ):
+            channel = self.make_request(
+                "GET",
+                "/_matrix/key/v2/query/remote.example",
+                shorthand=False,
+                custom_headers=[("Host", host)],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            (keys,) = channel.json_body["server_keys"]
+            self.assertEqual(
+                sorted(keys["signatures"]), sorted(["remote.example", name])
+            )
+            signedjson.sign.verify_signed_json(keys, name, get_verify_key(key))
 
     def test_key_endpoint_answers_per_host(self) -> None:
         for host, name, key in (

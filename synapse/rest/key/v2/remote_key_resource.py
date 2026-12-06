@@ -122,6 +122,7 @@ class RemoteKey(RestServlet):
             hs.config.federation.federation_domain_whitelist
         )
         self.config = hs.config
+        self.hs = hs
 
     def register(self, http_server: HttpServer) -> None:
         http_server.register_paths(
@@ -165,20 +166,35 @@ class RemoteKey(RestServlet):
         else:
             query = {server: {}}
 
-        return 200, await self.query_keys(query, query_remote_on_cache_miss=True)
+        return 200, await self.query_keys(
+            query,
+            query_remote_on_cache_miss=True,
+            as_name=self.hs.get_server_name_for_request(request),
+        )
 
     async def on_POST(self, request: Request) -> tuple[int, JsonDict]:
         content = parse_and_validate_json_object_from_request(request, self.PostBody)
 
         query = content.server_keys
 
-        return 200, await self.query_keys(query, query_remote_on_cache_miss=True)
+        return 200, await self.query_keys(
+            query,
+            query_remote_on_cache_miss=True,
+            as_name=self.hs.get_server_name_for_request(request),
+        )
 
     async def query_keys(
         self,
         query: dict[str, dict[str, _KeyQueryCriteriaDataModel]],
         query_remote_on_cache_miss: bool = False,
+        as_name: str | None = None,
     ) -> JsonDict:
+        """Args:
+        as_name: Synaxis: which of our names the request was sent to. Unless
+            `key_server_signing_keys_path` names keys of their own, the
+            response is signed as that name with its key, so that a name's
+            host does not answer as another of our names.
+        """
         logger.info("Handling query for keys %r", query)
 
         server_keys: dict[tuple[str, str], FetchKeyResultForRemote | None] = {}
@@ -287,15 +303,21 @@ class RemoteKey(RestServlet):
                     for server_name, keys in cache_misses.items()
                 ),
             )
-            return await self.query_keys(query, query_remote_on_cache_miss=False)
+            return await self.query_keys(
+                query, query_remote_on_cache_miss=False, as_name=as_name
+            )
         else:
+            signer = self.config.server.server_name
+            signing_keys = self.config.key.key_server_signing_keys
+            if as_name is not None and not self.config.key.key_server_signing_keys_set:
+                signer = as_name
+                signing_keys = self.config.multi_domain.signing_keys[as_name]
+
             signed_keys = []
             for key_json_raw in json_results:
                 key_json = json_decoder.decode(key_json_raw.decode("utf-8"))
-                for signing_key in self.config.key.key_server_signing_keys:
-                    key_json = sign_json(
-                        key_json, self.config.server.server_name, signing_key
-                    )
+                for signing_key in signing_keys:
+                    key_json = sign_json(key_json, signer, signing_key)
 
                 signed_keys.append(key_json)
 

@@ -91,8 +91,10 @@ the homeserver for several Matrix server names at once, for example
   - the stock `server_name` meaning: startup checks, the replication
     deployment name, metrics labels, macaroon location;
   - a short, documented list of operations that have no domain context
-    (acting as a notary key server, URL previews, remote media fetched for an
-    unauthenticated request, a request with an unknown Host header).
+    (URL previews, remote media fetched for an unauthenticated request, a
+    request with an unknown Host header). As a notary key server, Synaxis
+    signs as the name whose host the query was sent to, unless
+    `key_server_signing_keys_path` gives the notary keys of its own.
 
   Everything that acts for a user, a room or an addressed name derives the name
   from that context and never reads `hs.hostname`.
