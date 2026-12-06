@@ -73,8 +73,12 @@ class TransactionManager:
             hs.config.federation.federation_metrics_domains
         )
 
-        # HACK to get unique tx id
-        self._next_txn_id = int(self.clock.time_msec())
+        # Synaxis: the last transaction ID used by each of our names. Each name
+        # numbers its transactions on its own, so that a server sharing rooms
+        # with two of our names does not see one counter interleaved between
+        # them. Like stock Synapse's starting point, an ID follows the clock
+        # in milliseconds, which keeps IDs unique across restarts.
+        self._last_txn_ids: dict[str, int] = {}
 
         self._is_shutdown = False
 
@@ -178,7 +182,11 @@ class TransactionManager:
         with start_active_span_follows_from("send_transaction", span_contexts):
             logger.debug("TX [%s] _attempt_new_transaction", destination)
 
-            txn_id = str(self._next_txn_id)
+            txn_id_int = max(
+                int(self.clock.time_msec()), self._last_txn_ids.get(origin, 0) + 1
+            )
+            self._last_txn_ids[origin] = txn_id_int
+            txn_id = str(txn_id_int)
 
             logger.debug(
                 "TX [%s] {%s} Attempting new transaction (pdus: %d, edus: %d)",
@@ -196,8 +204,6 @@ class TransactionManager:
                 pdus=serialize_and_filter_pdus(pdus),
                 edus=[edu.get_dict() for edu in edus],
             )
-
-            self._next_txn_id += 1
 
             logger.info(
                 "TX [%s] {%s} Sending transaction [%s], (PDUs: %d, EDUs: %d)",

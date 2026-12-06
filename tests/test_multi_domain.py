@@ -1240,6 +1240,49 @@ class MultiDomainOutboundTestCase(unittest.FederatingHomeserverTestCase):
             ],
         )
 
+    @unittest.override_config({"additional_server_names_self_check": False})
+    def test_transaction_ids_per_origin(self) -> None:
+        """Each name numbers its transactions on its own, following the clock,
+        so a remote does not see one counter shared between our names."""
+        manager = TransactionManager(self.hs)
+        ids: list[tuple[str, int]] = []
+
+        async def send_transaction(
+            transaction: Transaction, json_data_callback: Callable[[], JsonDict]
+        ) -> JsonDict:
+            json_data_callback()
+            ids.append((transaction.origin, int(transaction.transaction_id)))
+            return {"pdus": {}}
+
+        manager._transport_layer.send_transaction = send_transaction  # type: ignore[method-assign,assignment]
+
+        self.reactor.advance(1000)
+        now = self.clock.time_msec()
+        a, b = f"@a:{PRIMARY}", f"@b:{SECOND}"
+        for sender in (a, b, a, b, a):
+            self.get_success(
+                manager.send_new_transaction(
+                    "remote.example", [self._make_pdu(sender)], []
+                )
+            )
+        # Within one millisecond: each name counts up from the clock on its own
+        self.assertEqual(
+            ids,
+            [
+                (PRIMARY, now),
+                (SECOND, now),
+                (PRIMARY, now + 1),
+                (SECOND, now + 1),
+                (PRIMARY, now + 2),
+            ],
+        )
+        # Later sends follow the clock again
+        self.reactor.advance(10)
+        self.get_success(
+            manager.send_new_transaction("remote.example", [self._make_pdu(b)], [])
+        )
+        self.assertEqual(ids[-1], (SECOND, now + 10_000))
+
     def test_remote_senders_event_without_relay_name_goes_as_primary(self) -> None:
         # Events of remote senders we pass on (e.g. their membership in a room we
         # host) mostly have no name recorded to relay them as.
