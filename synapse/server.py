@@ -746,6 +746,17 @@ class HomeServer(metaclass=abc.ABCMeta):
             return self.hostname
         return server_name
 
+    def get_strict_server_name_for_request(self, request: "IRequest") -> str | None:
+        """Synaxis: with `additional_server_names_strict_hosts`, the name whose
+        accounts alone a request may use: the name of the host it was sent to.
+        None if the setting is off, there is a single name, or the host is not
+        one of ours (such requests are not refused)."""
+        multi_domain = self.config.multi_domain
+        if not multi_domain.strict_hosts or not multi_domain.additional_server_names:
+            return None
+        host = request.getRequestHostname().decode("ascii", "replace").lower()
+        return multi_domain.server_name_by_host.get(host)
+
     def get_signing_key(self, server_name: str) -> "SigningKey":
         """Synaxis: the key to sign events and requests as `server_name`.
 

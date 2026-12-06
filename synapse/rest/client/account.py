@@ -120,6 +120,15 @@ class EmailPasswordRequestTokenRestServlet(RestServlet):
         existing_user_id = await self.hs.get_datastores().main.get_user_id_by_threepid(
             "email", body.email
         )
+        # Synaxis: with `additional_server_names_strict_hosts`, an address of
+        # another name's account is unknown here, as on a server of its own.
+        strict = self.hs.get_strict_server_name_for_request(request)
+        if (
+            existing_user_id is not None
+            and strict is not None
+            and get_domain_from_id(existing_user_id) != strict
+        ):
+            existing_user_id = None
 
         if existing_user_id is None:
             if self.config.server.request_token_inhibit_3pid_errors:
@@ -230,6 +239,14 @@ class PasswordRestServlet(RestServlet):
                     threepid_user_id = await self.datastore.get_user_id_by_threepid(
                         threepid["medium"], threepid["address"]
                     )
+                    # Synaxis: see `EmailPasswordRequestTokenRestServlet`
+                    strict = self.hs.get_strict_server_name_for_request(request)
+                    if (
+                        threepid_user_id
+                        and strict is not None
+                        and get_domain_from_id(threepid_user_id) != strict
+                    ):
+                        threepid_user_id = None
                     if not threepid_user_id:
                         raise SynapseError(
                             404, "Email address not found", Codes.NOT_FOUND

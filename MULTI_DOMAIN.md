@@ -312,6 +312,12 @@ code changes:
   one of our names that has that username; otherwise the host's name. A
   full user ID always works. (User-interactive re-authentication has no host
   to go by; clients send the full user ID there.)
+  `additional_server_names_strict_hosts: true` (off by default) ties
+  accounts to their name's hosts instead: through a host of one of our
+  names, logins (full user ID, bare username or email), password resets and
+  access tokens work only for that name's accounts, and fail as unknown for
+  the others. Requests to unknown hosts and appservice requests are not
+  refused.
 - `user_is_local_like_pattern` (`@%:hostname`) matches only the primary.
   Its callers must match any of our names. **One of them is a data-loss bug**:
   a purge with `delete_local_events=false` (`purge_events.py:217-222`) would

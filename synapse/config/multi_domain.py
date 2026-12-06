@@ -221,6 +221,20 @@ class MultiDomainConfig(Config):
             )
         self.shared_room_directory: bool = shared
 
+        # Whether accounts work only through their own name's hosts: access
+        # tokens, logins (with a full user ID, a bare username or an email
+        # address) and password resets addressed to another name's host are
+        # refused as unknown, as a server of its own would. Off by default:
+        # an account works through any of the names' hosts, and a bare
+        # username on one name's host may log into the only account of that
+        # username on another. Requests to unknown hosts are never refused.
+        strict = config.get("additional_server_names_strict_hosts", False)
+        if not isinstance(strict, bool):
+            raise ConfigError(
+                "Must be true or false", ("additional_server_names_strict_hosts",)
+            )
+        self.strict_hosts: bool = strict
+
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(
             [primary, *self.additional_server_names]

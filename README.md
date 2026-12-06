@@ -164,6 +164,12 @@ A misconfigured proxy is caught early instead of failing silently:
   alias and alternative aliases) are room state and visible to everyone, as
   in stock Synapse. Users create and delete aliases on their own name only;
   server admins manage every name's aliases.
+- **Accounts tied to their name's hosts (optional).** By default an account
+  works through any of your names' hosts, and a bare username on one name's
+  host logs into the only account of that username on another. Set
+  `additional_server_names_strict_hosts: true` so that logins, password
+  resets and access tokens work only through the account's own name's
+  hosts, as on a separate server.
 - **A public room directory per name.** Each name lists its own rooms, to
   its users, to visitors of its host and to other servers, so comparing two
   names' directories does not reveal that they share a deployment. A room

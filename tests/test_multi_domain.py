@@ -45,6 +45,7 @@ from synapse.push.mailer import Mailer
 from synapse.push.pusher import PusherFactory
 from synapse.rest import admin
 from synapse.rest.client import (
+    account,
     delayed_events,
     directory,
     filter,
@@ -2845,3 +2846,91 @@ class MultiDomainConsentUriTestCase(unittest.HomeserverTestCase):
         )
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(second).query)
         self.assertEqual(query["u"], [f"@bob:{SECOND}"])
+
+
+class MultiDomainStrictHostsTestCase(unittest.HomeserverTestCase):
+    """With `additional_server_names_strict_hosts`, accounts work only through
+    their own name's hosts; by default they work through any."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        account.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key_path": key_path,
+                "hosts": ["matrix.second.example"],
+            }
+        ]
+        return config
+
+    HOSTS = {PRIMARY: PRIMARY, SECOND: "matrix.second.example"}
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.bob = self.get_success(
+            hs.get_registration_handler().register_user(
+                localpart="bob", password_hash=None, server_name=SECOND
+            )
+        )
+        self.get_success(
+            hs.get_set_password_handler().set_password(
+                self.bob,
+                self.get_success(hs.get_auth_handler().hash("pass")),
+                logout_devices=False,
+            )
+        )
+        self.get_success(
+            hs.get_datastores().main.user_add_threepid(
+                self.bob, "email", "bob@example.com", 0, 0
+            )
+        )
+
+    def _login(self, identifier: JsonDict, host: str) -> FakeChannel:
+        return self.make_request(
+            "POST",
+            "/_matrix/client/v3/login",
+            {"type": "m.login.password", "identifier": identifier, "password": "pass"},
+            custom_headers=[("Host", host)],
+        )
+
+    def _whoami(self, token: str, host: str) -> int:
+        return self.make_request(
+            "GET",
+            "/_matrix/client/v3/account/whoami",
+            access_token=token,
+            custom_headers=[("Host", host)],
+        ).code
+
+    IDENTIFIERS = [
+        {"type": "m.id.user", "user": f"@bob:{SECOND}"},
+        # A bare username: falls back to the only account of that name
+        {"type": "m.id.user", "user": "bob"},
+        {"type": "m.id.thirdparty", "medium": "email", "address": "bob@example.com"},
+    ]
+
+    def test_default_works_through_any_host(self) -> None:
+        for identifier in self.IDENTIFIERS:
+            channel = self._login(identifier, PRIMARY)
+            self.assertEqual(channel.code, 200, (identifier, channel.json_body))
+            token = channel.json_body["access_token"]
+            self.assertEqual(self._whoami(token, PRIMARY), 200)
+
+    @unittest.override_config({"additional_server_names_strict_hosts": True})
+    def test_strict(self) -> None:
+        for identifier in self.IDENTIFIERS:
+            channel = self._login(identifier, PRIMARY)
+            self.assertEqual(channel.code, 403, (identifier, channel.json_body))
+            channel = self._login(identifier, self.HOSTS[SECOND])
+            self.assertEqual(channel.code, 200, (identifier, channel.json_body))
+        token = channel.json_body["access_token"]
+        self.assertEqual(self._whoami(token, self.HOSTS[SECOND]), 200)
+        self.assertEqual(self._whoami(token, PRIMARY), 401)
+        # Unknown hosts are not refused
+        self.assertEqual(self._whoami(token, "unknown.example"), 200)

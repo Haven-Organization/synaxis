@@ -91,6 +91,14 @@ class InternalAuth(BaseAuth):
                 request, allow_guest, allow_expired, allow_locked
             )
 
+            # Synaxis: with `additional_server_names_strict_hosts`, a token works
+            # only through its user's own name's hosts; elsewhere it is unknown,
+            # as on a server of its own. Appservices act for users of any name.
+            if requester.app_service_id is None:
+                strict = self.hs.get_strict_server_name_for_request(request)
+                if strict is not None and strict != requester.user.domain:
+                    raise InvalidClientTokenError()
+
             if parent_span:
                 if requester.authenticated_entity in self._force_tracing_for_users:
                     # request tracing is enabled for this user, so we need to force it

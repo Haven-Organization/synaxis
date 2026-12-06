@@ -41,6 +41,7 @@ from synapse.api.errors import (
 from synapse.api.ratelimiting import Ratelimiter
 from synapse.api.urls import CLIENT_API_PREFIX
 from synapse.appservice import ApplicationService
+from synapse.handlers.auth import INVALID_USERNAME_OR_PASSWORD
 from synapse.handlers.sso import SsoIdentityProvider, SsoSetupError
 from synapse.http import get_request_uri
 from synapse.http.server import HttpServer, finish_request
@@ -267,6 +268,9 @@ class LoginRestServlet(RestServlet):
                     should_issue_refresh_token=should_issue_refresh_token,
                     request_info=request_info,
                     server_name=self.hs.get_server_name_for_request(request),
+                    strict_server_name=self.hs.get_strict_server_name_for_request(
+                        request
+                    ),
                 )
         except KeyError:
             raise SynapseError(400, "Missing JSON keys.")
@@ -346,6 +350,7 @@ class LoginRestServlet(RestServlet):
         *,
         request_info: RequestInfo,
         server_name: str | None = None,
+        strict_server_name: str | None = None,
     ) -> LoginResponse:
         """Handle non-token/saml/jwt logins
 
@@ -374,6 +379,17 @@ class LoginRestServlet(RestServlet):
             # host the client logs in through
             server_name=server_name,
         )
+        # Synaxis: with `additional_server_names_strict_hosts`, only accounts
+        # of the host's name log in through it, whether named by full user
+        # ID, bare username or email address; others fail as a wrong password
+        # would on a server of its own.
+        if (
+            strict_server_name is not None
+            and get_domain_from_id(canonical_user_id) != strict_server_name
+        ):
+            raise LoginError(
+                403, msg=INVALID_USERNAME_OR_PASSWORD, errcode=Codes.FORBIDDEN
+            )
         result = await self._complete_login(
             canonical_user_id,
             login_submission,
