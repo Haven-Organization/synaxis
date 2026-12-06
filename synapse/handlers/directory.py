@@ -281,7 +281,15 @@ class DirectoryHandler:
 
         return room_id
 
-    async def get_association(self, room_alias: RoomAlias) -> JsonDict:
+    async def get_association(
+        self, room_alias: RoomAlias, server_name: str | None = None
+    ) -> JsonDict:
+        """Args:
+        server_name: Synaxis: which of our names asks (the Host's, for the
+            client API); it is listed first of our names in `servers`, as a
+            server of its own lists itself first. Defaults to the alias's
+            name if it is one of ours, else the primary.
+        """
         room_id = None
         if self.hs.is_mine(room_alias):
             result: (
@@ -328,10 +336,15 @@ class DirectoryHandler:
         servers_set = set(extra_servers) | set(servers)
 
         # If this server is in the list of servers, return it first.
-        # Synaxis: any of our names; the primary first, then the others.
+        # Synaxis: any of our names; the name asking first (see above), then
+        # the others.
+        if server_name is None:
+            server_name = (
+                room_alias.domain if self.hs.is_mine(room_alias) else self.server_name
+            )
         local_servers = [s for s in servers_set if self.hs.is_mine_server_name(s)]
         if local_servers:
-            local_servers.sort(key=lambda s: (s != self.server_name, s))
+            local_servers.sort(key=lambda s: (s != server_name, s))
             servers = local_servers + [
                 s for s in servers_set if not self.hs.is_mine_server_name(s)
             ]

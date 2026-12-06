@@ -2489,6 +2489,18 @@ class MultiDomainLocalAliasesTestCase(unittest.HomeserverTestCase):
         admin_tok = self.login("admin", "pass")
         self.assertEqual(self._put_alias(PRIMARY, f"#y:{SECOND}", admin_tok), 200)
 
+    def test_alias_lookup_lists_asking_name_first(self) -> None:
+        for name in (PRIMARY, SECOND):
+            alias = urllib.parse.quote(f"#hall:{PRIMARY}")
+            channel = self.make_request(
+                "GET",
+                f"/_matrix/client/v3/directory/room/{alias}",
+                shorthand=False,
+                custom_headers=[("Host", name)],
+            )
+            self.assertEqual(channel.code, 200, channel.json_body)
+            self.assertEqual(channel.json_body["servers"][0], name)
+
     @unittest.override_config({"additional_server_names_aliases_on_any_name": True})
     def test_aliases_on_any_name_setting(self) -> None:
         self.assertEqual(self._put_alias(SECOND, f"#x:{PRIMARY}"), 200)

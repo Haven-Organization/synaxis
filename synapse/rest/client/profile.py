@@ -257,7 +257,7 @@ class ProfileFieldRestServlet(RestServlet):
             # This is likely to change once the spec settles on either 404 or
             # `200 {}` only, which would be a breaking change.
             ret[field_name] = await self.profile_handler.get_profile_field(
-                user, field_name
+                user, field_name, requester=requester_user
             )
 
         return 200, ret

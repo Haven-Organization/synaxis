@@ -649,7 +649,10 @@ class ProfileHandler:
         return True
 
     async def get_profile_field(
-        self, target_user: UserID, field_name: str
+        self,
+        target_user: UserID,
+        field_name: str,
+        requester: UserID | None = None,
     ) -> JsonValue | dict[str, JsonValue]:
         """
         Fetch a user's profile from the database for local users and over federation
@@ -663,6 +666,15 @@ class ProfileHandler:
             The value for the profile field or None if the field does not exist.
         """
         if self.hs.is_mine(target_user):
+            # Synaxis: users of another of our names get what a remote server's
+            # users would: no MSC4426 fields (see below).
+            if (
+                field_name in MSC4426_FIELDS
+                and requester is not None
+                and requester.domain != target_user.domain
+                and not self.hs.config.multi_domain.shared_profiles
+            ):
+                raise SynapseError(404, "Profile was not found", Codes.NOT_FOUND)
             try:
                 field_value = await self.store.get_profile_field(
                     target_user, field_name
