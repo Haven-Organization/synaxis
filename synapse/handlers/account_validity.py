@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 from synapse.api.errors import AuthError, StoreError, SynapseError
 from synapse.metrics.background_process_metrics import wrap_as_background_process
-from synapse.types import UserID
+from synapse.types import UserID, get_domain_from_id
 from synapse.util import stringutils
 from synapse.util.async_helpers import delay_cancellation
 from synapse.util.duration import Duration
@@ -196,9 +196,15 @@ class AccountValidityHandler:
             user_display_name = user_id
 
         renewal_token = await self._get_renewal_token(user_id)
+        # Synaxis: the link, mail account and app name of the user's own name
+        server_name = get_domain_from_id(user_id)
+        multi_domain = self.hs.config.multi_domain
         url = "%s_matrix/client/unstable/account_validity/renew?token=%s" % (
-            self.hs.config.server.public_baseurl,
+            multi_domain.public_baseurls[server_name],
             renewal_token,
+        )
+        app_name = multi_domain.email_overrides.get(server_name, {}).get(
+            "app_name", self._app_name
         )
 
         template_vars = {
@@ -216,9 +222,10 @@ class AccountValidityHandler:
             await self.send_email_handler.send_email(
                 email_address=raw_to,
                 subject=self._renew_email_subject,
-                app_name=self._app_name,
+                app_name=app_name,
                 html=html_text,
                 text=plain_text,
+                server_name=server_name,
             )
 
         await self.store.set_renewal_mail_status(user_id=user_id, email_sent=True)

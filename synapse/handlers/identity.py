@@ -427,6 +427,7 @@ class IdentityHandler:
         client_secret: str,
         send_attempt: int,
         next_link: str | None = None,
+        server_name: str | None = None,
     ) -> JsonDict:
         """
         Request an external server send an SMS message on our behalf for the purposes of
@@ -438,6 +439,8 @@ class IdentityHandler:
             client_secret: The unique client_secret sends by the user
             send_attempt: Which attempt this is
             next_link: A link to redirect the user to once they submit the token
+            server_name: Synaxis: which of our names the request was sent to;
+                its public base URL is given as the `submit_url`.
 
         Returns:
             The json response body from the server
@@ -465,8 +468,9 @@ class IdentityHandler:
         # we need to tell the client to send the token back to us, since it doesn't
         # otherwise know where to send it, so add submit_url response parameter
         # (see also MSC2078)
+        public_baseurls = self.hs.config.multi_domain.public_baseurls
         data["submit_url"] = (
-            self.hs.config.server.public_baseurl
+            public_baseurls.get(server_name or "", self.hs.config.server.public_baseurl)
             + "_matrix/client/unstable/add_threepid/msisdn/submit_token"
         )
         return data

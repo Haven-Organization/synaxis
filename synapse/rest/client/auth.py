@@ -109,7 +109,9 @@ class AuthRestServlet(RestServlet):
                 session=session,
                 terms_url="%s_matrix/consent?v=%s"
                 % (
-                    self.hs.config.server.public_baseurl,
+                    self.hs.config.multi_domain.public_baseurls[
+                        self.hs.get_server_name_for_request(request)
+                    ],
                     self.hs.config.consent.user_consent_version,
                 ),
                 myurl="%s/v3/auth/%s/fallback/web"
@@ -177,7 +179,9 @@ class AuthRestServlet(RestServlet):
                     session=session,
                     terms_url="%s_matrix/consent?v=%s"
                     % (
-                        self.hs.config.server.public_baseurl,
+                        self.hs.config.multi_domain.public_baseurls[
+                            self.hs.get_server_name_for_request(request)
+                        ],
                         self.hs.config.consent.user_consent_version,
                     ),
                     myurl="%s/v3/auth/%s/fallback/web"

@@ -573,7 +573,12 @@ class AuthHandler:
 
         if not authdict:
             raise InteractiveAuthIncompleteError(
-                session.session_id, self._auth_dict_for_flows(flows, session.session_id)
+                session.session_id,
+                self._auth_dict_for_flows(
+                    flows,
+                    session.session_id,
+                    self.hs.get_server_name_for_request(request),
+                ),
             )
 
         # check auth type currently being presented
@@ -609,7 +614,9 @@ class AuthHandler:
 
                 return creds, clientdict, session.session_id
 
-        ret = self._auth_dict_for_flows(flows, session.session_id)
+        ret = self._auth_dict_for_flows(
+            flows, session.session_id, self.hs.get_server_name_for_request(request)
+        )
         ret["completed"] = list(creds)
         ret.update(errordict)
         raise InteractiveAuthIncompleteError(session.session_id, ret)
@@ -726,19 +733,20 @@ class AuthHandler:
         canonical_id, _ = await self.validate_login(authdict, is_reauth=True)
         return canonical_id
 
-    def _get_params_recaptcha(self) -> dict:
+    def _get_params_recaptcha(self, server_name: str) -> dict:
         return {"public_key": self.hs.config.captcha.recaptcha_public_key}
 
-    def _get_params_terms(self) -> dict:
+    def _get_params_terms(self, server_name: str) -> dict:
         return {
             "policies": {
                 "privacy_policy": {
                     "version": self.hs.config.consent.user_consent_version,
                     "en": {
                         "name": self.hs.config.consent.user_consent_policy_name,
+                        # Synaxis: on the public base URL of the request's name
                         "url": "%s_matrix/consent?v=%s"
                         % (
-                            self.hs.config.server.public_baseurl,
+                            self.hs.config.multi_domain.public_baseurls[server_name],
                             self.hs.config.consent.user_consent_version,
                         ),
                     },
@@ -750,6 +758,7 @@ class AuthHandler:
         self,
         flows: list[list[str]],
         session_id: str,
+        server_name: str | None = None,
     ) -> dict[str, Any]:
         public_flows = []
         for f in flows:
@@ -765,7 +774,7 @@ class AuthHandler:
         for f in public_flows:
             for stage in f:
                 if stage in get_params and stage not in params:
-                    params[stage] = get_params[stage]()
+                    params[stage] = get_params[stage](server_name or self.hs.hostname)
 
         return {
             "session": session_id,

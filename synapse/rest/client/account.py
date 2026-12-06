@@ -489,6 +489,7 @@ class MsisdnThreepidRequestTokenRestServlet(RestServlet):
             body.client_secret,
             body.send_attempt,
             body.next_link,
+            server_name=self.hs.get_server_name_for_request(request),
         )
 
         threepid_send_requests.labels(

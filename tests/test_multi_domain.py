@@ -2715,3 +2715,36 @@ class MultiDomainUserInfoTestCase(unittest.HomeserverTestCase):
         self.assertEqual(own["unsigned"]["device_display_name"], "Secret laptop")
         other = device("bob")["DEV"]
         self.assertNotIn("device_display_name", other.get("unsigned", {}))
+
+
+class MultiDomainConsentUriTestCase(unittest.HomeserverTestCase):
+    """Consent links point at the user's own name."""
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {
+                "server_name": SECOND,
+                "signing_key_path": key_path,
+                "public_baseurl": "https://matrix.second.example/",
+            }
+        ]
+        config["form_secret"] = "secret"
+        return config
+
+    def test_consent_uri_per_name(self) -> None:
+        from synapse.api.urls import ConsentURIBuilder
+
+        builder = ConsentURIBuilder(self.hs.config)
+        primary = builder.build_consent_uri_for_user(f"@alice:{PRIMARY}")
+        # Primary users keep the stock URI, by localpart
+        self.assertEqual(primary, builder.build_user_consent_uri("alice"))
+        second = builder.build_consent_uri_for_user(f"@bob:{SECOND}")
+        self.assertTrue(
+            second.startswith("https://matrix.second.example/_matrix/consent?"),
+            second,
+        )
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(second).query)
+        self.assertEqual(query["u"], [f"@bob:{SECOND}"])

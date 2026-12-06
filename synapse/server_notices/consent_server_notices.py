@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any
 from synapse.api.errors import SynapseError
 from synapse.api.urls import ConsentURIBuilder
 from synapse.config import ConfigError
-from synapse.types import get_localpart_from_id
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -99,8 +98,8 @@ class ConsentServerNotices:
 
             # need to send a message.
             try:
-                consent_uri = self._consent_uri_builder.build_user_consent_uri(
-                    get_localpart_from_id(user_id)
+                consent_uri = self._consent_uri_builder.build_consent_uri_for_user(
+                    user_id
                 )
                 content = copy_with_str_subst(
                     self._server_notice_content, {"consent_uri": consent_uri}

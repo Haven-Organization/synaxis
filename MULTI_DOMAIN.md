@@ -234,6 +234,12 @@ these rules so the call sites stay one-line changes.
   the registration flows are computed per name. Registration tokens stay one
   table: a token works on every name that asks for one. The startup check
   against open registration without verification runs for each name.
+- Links and mail for consent, account renewal and phone verification use
+  the user's (or the request's) name: consent URIs of additional names'
+  users carry the full user ID and that name's public base URL (primary
+  users keep the stock localpart URIs); the `m.login.terms` policy URL, the
+  terms fallback page and the MSISDN `submit_url` use the request's name;
+  renewal mail goes through the user's name's mail account and app name.
 - Mail: an `email` mapping in an `additional_server_names` entry overrides
   the SMTP account, `notif_from` and `app_name` of the top-level `email`
   section for that name (`smtp_pass_path` reads the password from a file).
