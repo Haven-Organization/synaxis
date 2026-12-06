@@ -2836,10 +2836,10 @@ class MultiDomainConsentUriTestCase(unittest.HomeserverTestCase):
         from synapse.api.urls import ConsentURIBuilder
 
         builder = ConsentURIBuilder(self.hs.config)
-        primary = builder.build_consent_uri_for_user(f"@alice:{PRIMARY}")
+        primary = builder.build_user_consent_uri(f"@alice:{PRIMARY}")
         # Primary users keep the stock URI, by localpart
         self.assertEqual(primary, builder.build_user_consent_uri("alice"))
-        second = builder.build_consent_uri_for_user(f"@bob:{SECOND}")
+        second = builder.build_user_consent_uri(f"@bob:{SECOND}")
         self.assertTrue(
             second.startswith("https://matrix.second.example/_matrix/consent?"),
             second,

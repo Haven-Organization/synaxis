@@ -98,9 +98,7 @@ class ConsentServerNotices:
 
             # need to send a message.
             try:
-                consent_uri = self._consent_uri_builder.build_consent_uri_for_user(
-                    user_id
-                )
+                consent_uri = self._consent_uri_builder.build_user_consent_uri(user_id)
                 content = copy_with_str_subst(
                     self._server_notice_content, {"consent_uri": consent_uri}
                 )

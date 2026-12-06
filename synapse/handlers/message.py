@@ -879,9 +879,7 @@ class EventCreationHandler:
         if u.consent_version == self.config.consent.user_consent_version:
             return
 
-        consent_uri = self._consent_uri_builder.build_consent_uri_for_user(
-            user.to_string()
-        )
+        consent_uri = self._consent_uri_builder.build_user_consent_uri(user.to_string())
         msg = self._block_events_without_consent_error % {"consent_uri": consent_uri}
         raise ConsentNotGivenError(msg=msg, consent_uri=consent_uri)
 

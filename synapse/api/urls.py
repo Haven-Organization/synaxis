@@ -51,35 +51,33 @@ class ConsentURIBuilder:
         self._primary = hs_config.server.server_name
         self._public_baseurls = hs_config.multi_domain.public_baseurls
 
-    def build_consent_uri_for_user(self, user_id: str) -> str:
-        """Synaxis: the consent URI of a local user of any of our names. Users
-        of the primary get the stock URI (by localpart, so links sent before
-        stay valid); users of the others get one on their own name's public
-        base URL, by full user ID, which the consent resource also accepts."""
-        localpart, server_name = user_id[1:].split(":", 1)
-        if server_name == self._primary:
-            return self.build_user_consent_uri(localpart)
-        return self.build_user_consent_uri(
-            user_id, public_baseurl=self._public_baseurls[server_name]
-        )
-
-    def build_user_consent_uri(
-        self, user_id: str, public_baseurl: str | None = None
-    ) -> str:
+    def build_user_consent_uri(self, user_id: str) -> str:
         """Build a URI which we can give to the user to do their privacy
         policy consent
 
         Args:
             user_id: mxid or username of user
 
+        Synaxis: a full user ID of the primary is given by localpart, as stock
+        Synapse does (so links sent before stay valid); one of another of our
+        names keeps its full ID, which the consent resource accepts, and gets
+        that name's public base URL.
+
         Returns
             The URI where the user can do consent
         """
+        public_baseurl = self._public_baseurl
+        if user_id.startswith("@") and ":" in user_id:
+            localpart, server_name = user_id[1:].split(":", 1)
+            if server_name == self._primary:
+                user_id = localpart
+            elif server_name in self._public_baseurls:
+                public_baseurl = self._public_baseurls[server_name]
         mac = hmac.new(
             key=self._hmac_secret, msg=user_id.encode("ascii"), digestmod=sha256
         ).hexdigest()
         consent_uri = "%s_matrix/consent?%s" % (
-            public_baseurl or self._public_baseurl,
+            public_baseurl,
             urlencode({"u": user_id, "h": mac}),
         )
         return consent_uri
