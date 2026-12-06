@@ -130,6 +130,32 @@ A misconfigured proxy is caught early instead of failing silently:
   every name and any unknown hosts seen; add `?check=true` to run the check
   now.
 
+### Separation between names
+
+By default each name looks like a server of its own, to its users and to
+other servers. Where mixing the names is useful, a top-level switch (all off
+by default) lets their users see each other's things again:
+
+| Setting | When on |
+| --- | --- |
+| `additional_server_names_list_all_local_aliases` | A room's local addresses list every name's aliases |
+| `additional_server_names_shared_room_directory` | One public room directory for all names |
+| `additional_server_names_aliases_on_any_name` | Users create and delete aliases on any name |
+| `additional_server_names_shared_profiles` | Profiles, profile updates and device names of other names' users are shown as for one's own |
+| `additional_server_names_shared_media` | Every file is served under every name |
+| `additional_server_names_shared_room_previews` | Users preview and report rooms only other names are in |
+
+Two more switches, also off by default, separate the names further:
+
+| Setting | When on |
+| --- | --- |
+| `additional_server_names_strict_hosts` | Logins, password resets and tokens work only through the account's own name's hosts |
+| `additional_server_names_report_as_synapse` | The federation version endpoint reports stock Synapse |
+
+What other servers see (transaction IDs, device-list stream IDs, key server
+signatures, answers to requests about rooms, users and aliases) is always
+kept per name: mixing it would only show that the names share a deployment.
+
 ### Requirements and limits
 
 - **One worker for all incoming `/send` requests.** Duplicate deliveries are

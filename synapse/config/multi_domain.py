@@ -265,7 +265,7 @@ class MultiDomainConfig(Config):
         self.report_as_synapse: bool = as_synapse
 
         # Settings that let users of different names see each other's things
-        # again, each off by default (MULTI_DOMAIN.md "Separation between names").
+        # again, each off by default (README.md "Separation between names").
         def flag(key: str) -> bool:
             value = config.get(key, False)
             if not isinstance(value, bool):
