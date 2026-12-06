@@ -49,6 +49,7 @@ from synapse.http.site import SynapseRequest
 from synapse.media._base import DEFAULT_MAX_TIMEOUT_MS, MAXIMUM_ALLOWED_MAX_TIMEOUT_MS
 from synapse.media.thumbnailer import ANIMATED_THUMBNAIL_TYPE, ThumbnailProvider
 from synapse.types import JsonDict
+from synapse.util import SYNAPSE_VERSION
 from synapse.util.ratelimitutils import FederationRateLimiter
 from synapse.util.synaxis_version import SYNAXIS_FULL_VERSION
 
@@ -749,16 +750,13 @@ class FederationVersionServlet(BaseFederationServlet):
         content: Literal[None],
         query: dict[bytes, list[bytes]],
     ) -> tuple[int, JsonDict]:
-        return (
-            200,
-            {
-                # Synaxis: report the fork's own name and version.
-                "server": {
-                    "name": "Synaxis",
-                    "version": SYNAXIS_FULL_VERSION,
-                }
-            },
-        )
+        # Synaxis: report the fork's own name and version, or stock Synapse's
+        # with `additional_server_names_report_as_synapse`.
+        if self.hs.config.multi_domain.report_as_synapse:
+            server = {"name": "Synapse", "version": SYNAPSE_VERSION}
+        else:
+            server = {"name": "Synaxis", "version": SYNAXIS_FULL_VERSION}
+        return 200, {"server": server}
 
 
 class FederationRoomHierarchyServlet(BaseFederationServlet):

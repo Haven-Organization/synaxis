@@ -170,6 +170,11 @@ A misconfigured proxy is caught early instead of failing silently:
   `additional_server_names_strict_hosts: true` so that logins, password
   resets and access tokens work only through the account's own name's
   hosts, as on a separate server.
+- **Reporting as Synapse (optional).** The federation version endpoint
+  reports `Synaxis` and its version. As the fork exists to serve several
+  names, two names reporting it hint that they share a deployment; set
+  `additional_server_names_report_as_synapse: true` to report stock Synapse
+  and the upstream version instead.
 - **A public room directory per name.** Each name lists its own rooms, to
   its users, to visitors of its host and to other servers, so comparing two
   names' directories does not reveal that they share a deployment. A room

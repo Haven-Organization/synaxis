@@ -24,6 +24,15 @@ class SynaxisVersionTests(unittest.FederatingHomeserverTestCase):
             channel.json_body["server"],
         )
 
+    @unittest.override_config({"additional_server_names_report_as_synapse": True})
+    def test_federation_version_as_synapse(self) -> None:
+        channel = self.make_request("GET", "/_matrix/federation/v1/version")
+        self.assertEqual(200, channel.code, channel.json_body)
+        self.assertEqual(
+            {"name": "Synapse", "version": SYNAPSE_VERSION},
+            channel.json_body["server"],
+        )
+
     def test_full_version_format(self) -> None:
         # <ours>+synapse.<upstream release>, with no git details.
         self.assertRegex(

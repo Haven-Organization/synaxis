@@ -235,6 +235,18 @@ class MultiDomainConfig(Config):
             )
         self.strict_hosts: bool = strict
 
+        # Whether the federation version endpoint reports stock Synapse and its
+        # version instead of Synaxis. Off by default. Synaxis is a rare fork
+        # made to serve several names, so two names reporting it hint that
+        # they share a deployment; reporting Synapse avoids that.
+        as_synapse = config.get("additional_server_names_report_as_synapse", False)
+        if not isinstance(as_synapse, bool):
+            raise ConfigError(
+                "Must be true or false",
+                ("additional_server_names_report_as_synapse",),
+            )
+        self.report_as_synapse: bool = as_synapse
+
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(
             [primary, *self.additional_server_names]
