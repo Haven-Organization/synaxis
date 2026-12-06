@@ -37,7 +37,7 @@ from synapse.api.errors import (
 from synapse.appservice import ApplicationService
 from synapse.module_api import NOT_SPAM
 from synapse.storage.databases.main.directory import RoomAliasMapping
-from synapse.types import JsonDict, Requester, RoomAlias
+from synapse.types import JsonDict, Requester, RoomAlias, get_domain_from_id
 
 if TYPE_CHECKING:
     from synapse.server import HomeServer
@@ -549,4 +549,16 @@ class DirectoryHandler:
         if not is_admin:
             await self.auth.check_user_in_room_or_world_readable(room_id, requester)
 
-        return await self.store.get_aliases_for_room(room_id)
+        aliases = await self.store.get_aliases_for_room(room_id)
+
+        # Synaxis: with several server names, list only the aliases on the
+        # requester's own name unless configured otherwise, so that the list
+        # does not reveal which names share this deployment.
+        multi_domain = self.config.multi_domain
+        if multi_domain.additional_server_names and not (
+            multi_domain.list_all_local_aliases
+        ):
+            domain = get_domain_from_id(requester.user.to_string())
+            aliases = [a for a in aliases if get_domain_from_id(a) == domain]
+
+        return aliases

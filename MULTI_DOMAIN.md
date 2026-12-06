@@ -240,6 +240,12 @@ these rules so the call sites stay one-line changes.
   `register_user` gains a `server_name` argument. That also fixes an admin-API
   trap: `PUT /_synapse/admin/v2/users/@x:example.com` would otherwise
   create `@x:example.org`.
+- `GET /rooms/{roomId}/aliases` lists only the aliases on the requester's
+  name (filtered in `DirectoryHandler.get_aliases_for_room`), so a room's
+  local addresses do not show that names share a deployment.
+  `additional_server_names_list_all_local_aliases: true` lists every name's
+  aliases, as stock Synapse lists all local ones. With no additional names
+  nothing is filtered.
 - `home_server` in register and login responses, OpenID `matrix_server_name`,
   and `/.well-known/matrix/{client,server}` follow the user's or Host's name.
 - Media uploaded by a user gets an mxc URI with that user's domain.

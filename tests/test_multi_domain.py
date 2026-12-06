@@ -2172,3 +2172,67 @@ class MultiDomainEmailTestCase(unittest.HomeserverTestCase):
         config = HomeServerConfig()
         config.parse_config_dict(config_dict, "", "")
         self.assertEqual(config.multi_domain.email_overrides, {})
+
+
+class MultiDomainLocalAliasesTestCase(unittest.HomeserverTestCase):
+    """A room's local addresses list only the requester's own name's aliases,
+    unless `additional_server_names_list_all_local_aliases` is set."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        handler = hs.get_registration_handler()
+        auth = hs.get_auth_handler()
+        self.toks: dict[str, str] = {}
+        for name in (PRIMARY, SECOND):
+            user_id = self.get_success(
+                handler.register_user(localpart="alice", server_name=name)
+            )
+            self.toks[name] = self.get_success(
+                auth.create_access_token_for_user_id(
+                    user_id, device_id=None, valid_until_ms=None
+                )
+            )
+        self.room_id = self.helper.create_room_as(
+            f"@alice:{PRIMARY}", tok=self.toks[PRIMARY]
+        )
+        self.helper.join(self.room_id, f"@alice:{SECOND}", tok=self.toks[SECOND])
+        store = hs.get_datastores().main
+        for name in (PRIMARY, SECOND):
+            self.get_success(
+                store.create_room_alias_association(
+                    RoomAlias("hall", name), self.room_id, [name]
+                )
+            )
+
+    def _aliases(self, name: str) -> list[str]:
+        channel = self.make_request(
+            "GET",
+            f"/_matrix/client/v3/rooms/{self.room_id}/aliases",
+            access_token=self.toks[name],
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        return sorted(channel.json_body["aliases"])
+
+    def test_own_name_only(self) -> None:
+        self.assertEqual(self._aliases(PRIMARY), [f"#hall:{PRIMARY}"])
+        self.assertEqual(self._aliases(SECOND), [f"#hall:{SECOND}"])
+
+    @unittest.override_config({"additional_server_names_list_all_local_aliases": True})
+    def test_list_all(self) -> None:
+        expected = sorted([f"#hall:{PRIMARY}", f"#hall:{SECOND}"])
+        self.assertEqual(self._aliases(PRIMARY), expected)
+        self.assertEqual(self._aliases(SECOND), expected)

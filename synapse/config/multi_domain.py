@@ -196,6 +196,18 @@ class MultiDomainConfig(Config):
             )
         self.self_check: bool = self_check
 
+        # Whether a room's "local addresses" (`GET /rooms/{roomId}/aliases`)
+        # list aliases on all of our names. Off by default: each user sees
+        # only the aliases on their own name, so that a room's addresses do
+        # not reveal which names share this deployment.
+        list_all = config.get("additional_server_names_list_all_local_aliases", False)
+        if not isinstance(list_all, bool):
+            raise ConfigError(
+                "Must be true or false",
+                ("additional_server_names_list_all_local_aliases",),
+            )
+        self.list_all_local_aliases: bool = list_all
+
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(
             [primary, *self.additional_server_names]

@@ -150,6 +150,14 @@ A misconfigured proxy is caught early instead of failing silently:
   notification mails for its users are then sent through that account under
   that name. Templates and client links (`client_base_url`,
   `invite_client_location`) are shared.
+- **Local addresses per name.** A room's local addresses
+  (`GET /rooms/{roomId}/aliases`, the "Local Addresses" list in Element)
+  show each user only the aliases on their own name, so the list does not
+  reveal which names share a deployment. Set
+  `additional_server_names_list_all_local_aliases: true` to list the
+  aliases on every name instead. Published addresses (the room's canonical
+  alias and alternative aliases) are room state and visible to everyone, as
+  in stock Synapse.
 - **Registration options per name** are `enable_registration`,
   `registration_requires_token` and
   `enable_registration_without_verification`. Everything else about
