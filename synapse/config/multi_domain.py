@@ -208,6 +208,18 @@ class MultiDomainConfig(Config):
             )
         self.list_all_local_aliases: bool = list_all
 
+        # Whether all of our names share one public room directory. Off by
+        # default: each name lists its own rooms (`RoomListHandler`), so that
+        # comparing two names' directories does not reveal that they share
+        # this deployment.
+        shared = config.get("additional_server_names_shared_room_directory", False)
+        if not isinstance(shared, bool):
+            raise ConfigError(
+                "Must be true or false",
+                ("additional_server_names_shared_room_directory",),
+            )
+        self.shared_room_directory: bool = shared
+
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(
             [primary, *self.additional_server_names]

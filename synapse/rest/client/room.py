@@ -744,8 +744,9 @@ class PublicRoomListRestServlet(RestServlet):
     async def on_GET(self, request: SynapseRequest) -> tuple[int, JsonDict]:
         server = parse_string(request, "server")
 
+        requester = None
         try:
-            await self.auth.get_user_by_req(request, allow_guest=True)
+            requester = await self.auth.get_user_by_req(request, allow_guest=True)
         except InvalidClientCredentialsError as e:
             # Option to allow servers to require auth when accessing
             # /publicRooms via CS API. This is especially helpful in private
@@ -785,13 +786,15 @@ class PublicRoomListRestServlet(RestServlet):
             )
         else:
             data = await handler.get_local_public_room_list(
-                limit=limit, since_token=since_token
+                limit=limit,
+                since_token=since_token,
+                server_name=self._directory_name(request, requester, server),
             )
 
         return 200, data
 
     async def on_POST(self, request: SynapseRequest) -> tuple[int, JsonDict]:
-        await self.auth.get_user_by_req(request, allow_guest=True)
+        requester = await self.auth.get_user_by_req(request, allow_guest=True)
 
         server = parse_string(request, "server")
         content = parse_json_object_from_request(request)
@@ -845,9 +848,25 @@ class PublicRoomListRestServlet(RestServlet):
                 since_token=since_token,
                 search_filter=search_filter,
                 network_tuple=network_tuple,
+                server_name=self._directory_name(request, requester, server),
             )
 
         return 200, data
+
+    def _directory_name(
+        self,
+        request: SynapseRequest,
+        requester: Requester | None,
+        server: str | None,
+    ) -> str:
+        """Synaxis: which of our names' directory a local request lists: the
+        one asked for with `server`, else the requester's own name, else the
+        name of the host the request was sent to."""
+        if server:
+            return server
+        if requester is not None:
+            return requester.user.domain
+        return self.hs.get_server_name_for_request(request)
 
 
 # TODO: Needs unit testing

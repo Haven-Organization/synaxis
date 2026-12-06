@@ -67,8 +67,9 @@ class RoomListHandler:
         self._storage_controllers = hs.get_storage_controllers()
         self.hs = hs
         self.enable_room_list_search = hs.config.roomdirectory.enable_room_list_search
+        self._multi_domain = hs.config.multi_domain
         self.response_cache: ResponseCache[
-            tuple[int | None, str | None, ThirdPartyInstanceID | None]
+            tuple[int | None, str | None, ThirdPartyInstanceID | None, str | None]
         ] = ResponseCache(
             clock=hs.get_clock(),
             name="room_list",
@@ -90,6 +91,7 @@ class RoomListHandler:
         search_filter: dict | None = None,
         network_tuple: ThirdPartyInstanceID | None = EMPTY_THIRD_PARTY_ID,
         from_federation_origin: str | None = None,
+        server_name: str | None = None,
     ) -> JsonDict:
         """Generate a local public room list.
 
@@ -106,6 +108,9 @@ class RoomListHandler:
                 Setting to None returns all public rooms across all lists.
             from_federation_origin: the server name of the requester, or None
                 if the request is not from federation.
+            server_name: Synaxis: which of our names' directory to list (the
+                primary if None). Every name has its own directory unless
+                `additional_server_names_shared_room_directory` is set.
         """
         if not self.enable_room_list_search:
             return {"chunk": [], "total_room_count_estimate": 0}
@@ -124,6 +129,13 @@ class RoomListHandler:
             else limit
         )
 
+        directory: str | None = None
+        if (
+            self._multi_domain.additional_server_names
+            and not self._multi_domain.shared_room_directory
+        ):
+            directory = server_name or self.server_name
+
         if search_filter or from_federation_origin is not None:
             # We explicitly don't bother caching searches or requests for
             # appservice specific lists.
@@ -136,9 +148,10 @@ class RoomListHandler:
                 search_filter,
                 network_tuple=network_tuple,
                 from_federation_origin=from_federation_origin,
+                directory=directory,
             )
 
-        key = (capped_limit, since_token, network_tuple)
+        key = (capped_limit, since_token, network_tuple, directory)
         return await self.response_cache.wrap(
             key,
             self._get_public_room_list,
@@ -146,6 +159,7 @@ class RoomListHandler:
             since_token,
             network_tuple=network_tuple,
             from_federation_origin=from_federation_origin,
+            directory=directory,
         )
 
     async def _get_public_room_list(
@@ -155,6 +169,7 @@ class RoomListHandler:
         search_filter: dict | None = None,
         network_tuple: ThirdPartyInstanceID | None = EMPTY_THIRD_PARTY_ID,
         from_federation_origin: str | None = None,
+        directory: str | None = None,
     ) -> JsonDict:
         """Generate a public room list.
         Args:
@@ -167,6 +182,8 @@ class RoomListHandler:
                 Setting to None returns all public rooms across all lists.
             from_federation_origin: the server name of the requester, or None
                 if the request is not from federation.
+            directory: Synaxis: list only the rooms in the directory of this
+                one of our names; None lists all.
         """
 
         # Pagination tokens work by storing the room ID sent in the last batch,
@@ -206,6 +223,7 @@ class RoomListHandler:
             bounds=bounds,
             forwards=forwards,
             ignore_non_federatable=from_federation_origin is not None,
+            server_name=directory,
         )
 
         def build_room_entry(room: LargestRoomStats) -> JsonDict:
@@ -338,6 +356,7 @@ class RoomListHandler:
             network_tuple,
             ignore_non_federatable=from_federation_origin is not None,
             search_filter=search_filter,
+            server_name=directory,
         )
 
         return response

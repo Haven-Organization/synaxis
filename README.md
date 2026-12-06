@@ -158,6 +158,13 @@ A misconfigured proxy is caught early instead of failing silently:
   aliases on every name instead. Published addresses (the room's canonical
   alias and alternative aliases) are room state and visible to everyone, as
   in stock Synapse.
+- **A public room directory per name.** Each name lists its own rooms, to
+  its users, to visitors of its host and to other servers, so comparing two
+  names' directories does not reveal that they share a deployment. A room
+  belongs to the name of its main address (canonical alias) if that is one
+  of yours, otherwise to the name of whoever created it, otherwise to the
+  primary. Set `additional_server_names_shared_room_directory: true` for one
+  directory listing every name's rooms, as in stock Synapse.
 - **Registration options per name** are `enable_registration`,
   `registration_requires_token` and
   `enable_registration_without_verification`. Everything else about

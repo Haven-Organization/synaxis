@@ -517,11 +517,50 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
 
         return f"({' OR '.join(clauses)})", args
 
+    def _directory_name_clause(self, server_name: str) -> tuple[str, list[str]]:
+        """Synaxis: SQL restricting the public rooms to the directory of one of
+        our server names (MULTI_DOMAIN.md). A room belongs to the name of its
+        canonical alias if that is one of ours; otherwise to the name of its
+        creator if that is one of ours; otherwise to the primary.
+
+        The clause reads `canonical_alias` (room_stats_state) and `creator`
+        (rooms), so the query must join both.
+        """
+        names = sorted(self.hs.config.multi_domain.server_names)
+
+        def on(column: str, name: str) -> tuple[str, list[str]]:
+            escaped = (
+                name.lower()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            return (
+                f"LOWER(COALESCE({column}, '')) LIKE ? ESCAPE '\\'",
+                ["%:" + escaped],
+            )
+
+        def on_any(column: str) -> tuple[str, list[str]]:
+            clauses, args = zip(*(on(column, n) for n in names))
+            return "(" + " OR ".join(clauses) + ")", [a for x in args for a in x]
+
+        alias_on, alias_on_args = on("canonical_alias", server_name)
+        creator_on, creator_on_args = on("creator", server_name)
+        alias_ours, alias_ours_args = on_any("canonical_alias")
+        clause = f"({alias_on} OR (NOT {alias_ours} AND {creator_on})"
+        args = alias_on_args + alias_ours_args + creator_on_args
+        if server_name == self.hs.hostname:
+            creator_ours, creator_ours_args = on_any("creator")
+            clause += f" OR (NOT {alias_ours} AND NOT {creator_ours})"
+            args += alias_ours_args + creator_ours_args
+        return clause + ")", args
+
     async def count_public_rooms(
         self,
         network_tuple: ThirdPartyInstanceID | None,
         ignore_non_federatable: bool,
         search_filter: dict | None,
+        server_name: str | None = None,
     ) -> int:
         """Counts the number of public rooms as tracked in the room_stats_current
         and room_stats_state table.
@@ -530,6 +569,8 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
             network_tuple
             ignore_non_federatable: If true filters out non-federatable rooms
             search_filter
+            server_name: Synaxis: count only the rooms in the directory of
+                this one of our names; None counts all.
         """
 
         def _count_public_rooms_txn(txn: LoggingTransaction) -> int:
@@ -562,6 +603,13 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
             room_type_clause = f" AND {room_type_clause}" if room_type_clause else ""
             query_args += args
 
+            rooms_join = name_clause = ""
+            if server_name is not None:
+                rooms_join = "LEFT JOIN rooms USING (room_id)"
+                clause, args = self._directory_name_clause(server_name)
+                name_clause = f" AND {clause}"
+                query_args += args
+
             sql = f"""
                 SELECT
                     COUNT(*)
@@ -570,6 +618,7 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
                 ) published
                 INNER JOIN room_stats_state USING (room_id)
                 INNER JOIN room_stats_current USING (room_id)
+                {rooms_join}
                 WHERE
                     (
                         join_rules = '{JoinRules.PUBLIC}'
@@ -578,6 +627,7 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
                         OR history_visibility = 'world_readable'
                     )
                     {room_type_clause}
+                    {name_clause}
                     AND joined_members > 0
             """
 
@@ -607,6 +657,7 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
         bounds: tuple[int, str] | None,
         forwards: bool,
         ignore_non_federatable: bool = False,
+        server_name: str | None = None,
     ) -> list[LargestRoomStats]:
         """Gets the largest public rooms (where largest is in terms of joined
         members, as tracked in the statistics table).
@@ -620,6 +671,8 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
                 excluded from result set).
             forwards: true iff going forwards, going backwards otherwise
             ignore_non_federatable: If true filters out non-federatable rooms.
+            server_name: Synaxis: return only the rooms in the directory of
+                this one of our names; None returns all.
 
         Returns:
             Rooms in order: biggest number of joined users first.
@@ -707,6 +760,13 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
             where_clauses.append(room_type_clause)
         query_args += args
 
+        rooms_join = ""
+        if server_name is not None:
+            rooms_join = "LEFT JOIN rooms USING (room_id)"
+            clause, args = self._directory_name_clause(server_name)
+            where_clauses.append(clause)
+            query_args += args
+
         where_clause = ""
         if where_clauses:
             where_clause = " AND " + " AND ".join(where_clauses)
@@ -721,6 +781,7 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
             ) published
             INNER JOIN room_stats_state USING (room_id)
             INNER JOIN room_stats_current USING (room_id)
+            {rooms_join}
             WHERE
                 (
                     join_rules = '{JoinRules.PUBLIC}'

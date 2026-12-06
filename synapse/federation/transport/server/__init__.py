@@ -120,6 +120,8 @@ class PublicRoomList(BaseFederationServlet):
 
     PATH = "/publicRooms"
     CATEGORY = "Federation requests"
+    # Synaxis: list the directory of the name the request is addressed to.
+    SYNAXIS_PASS_DESTINATION = True
 
     def __init__(
         self,
@@ -133,7 +135,11 @@ class PublicRoomList(BaseFederationServlet):
         self.allow_access = hs.config.server.allow_public_rooms_over_federation
 
     async def on_GET(
-        self, origin: str, content: Literal[None], query: dict[bytes, list[bytes]]
+        self,
+        origin: str,
+        content: Literal[None],
+        query: dict[bytes, list[bytes]],
+        destination: str,
     ) -> tuple[int, JsonDict]:
         if not self.allow_access:
             raise FederationDeniedError(origin)
@@ -163,11 +169,16 @@ class PublicRoomList(BaseFederationServlet):
             since_token,
             network_tuple=network_tuple,
             from_federation_origin=origin,
+            server_name=destination,
         )
         return 200, data
 
     async def on_POST(
-        self, origin: str, content: JsonDict, query: dict[bytes, list[bytes]]
+        self,
+        origin: str,
+        content: JsonDict,
+        query: dict[bytes, list[bytes]],
+        destination: str,
     ) -> tuple[int, JsonDict]:
         # This implements MSC2197 (Search Filtering over Federation)
         if not self.allow_access:
@@ -204,6 +215,7 @@ class PublicRoomList(BaseFederationServlet):
             search_filter=search_filter,
             network_tuple=network_tuple,
             from_federation_origin=origin,
+            server_name=destination,
         )
 
         return 200, data

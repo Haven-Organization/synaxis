@@ -45,6 +45,7 @@ from synapse.push.pusher import PusherFactory
 from synapse.rest import admin
 from synapse.rest.client import (
     delayed_events,
+    directory,
     filter,
     login,
     media,
@@ -2236,3 +2237,130 @@ class MultiDomainLocalAliasesTestCase(unittest.HomeserverTestCase):
         expected = sorted([f"#hall:{PRIMARY}", f"#hall:{SECOND}"])
         self.assertEqual(self._aliases(PRIMARY), expected)
         self.assertEqual(self._aliases(SECOND), expected)
+
+
+class MultiDomainRoomDirectoryTestCase(unittest.HomeserverTestCase):
+    """Each name has its own public room directory, unless
+    `additional_server_names_shared_room_directory` is set. A room belongs to
+    the name of its canonical alias, else of its creator."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+        directory.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        config["allow_public_rooms_without_auth"] = True
+        config["room_list_publication_rules"] = [{"action": "allow"}]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        handler = hs.get_registration_handler()
+        auth = hs.get_auth_handler()
+        self.toks: dict[str, str] = {}
+        for name in (PRIMARY, SECOND):
+            user_id = self.get_success(
+                handler.register_user(localpart="alice", server_name=name)
+            )
+            self.toks[name] = self.get_success(
+                auth.create_access_token_for_user_id(
+                    user_id, device_id=None, valid_until_ms=None
+                )
+            )
+
+        def create(creator: str, alias: str | None) -> str:
+            room_id = self.helper.create_room_as(
+                f"@alice:{creator}", is_public=True, tok=self.toks[creator]
+            )
+            if alias is not None:
+                self.get_success(
+                    hs.get_datastores().main.create_room_alias_association(
+                        RoomAlias.from_string(alias), room_id, [creator]
+                    )
+                )
+                self.helper.send_state(
+                    room_id,
+                    "m.room.canonical_alias",
+                    {"alias": alias},
+                    tok=self.toks[creator],
+                )
+            return room_id
+
+        # Canonical alias on the creator's name
+        self.on_primary = create(PRIMARY, f"#a:{PRIMARY}")
+        # Canonical alias on the other name than the creator's
+        self.alias_on_second = create(PRIMARY, f"#c:{SECOND}")
+        # No canonical alias: the creator's name
+        self.creator_on_second = create(SECOND, None)
+        # Neither on one of our names: the primary
+        self.remote = create(SECOND, None)
+        self.get_success(
+            hs.get_datastores().main.db_pool.simple_update_one(
+                "rooms",
+                {"room_id": self.remote},
+                {"creator": "@bob:remote.example"},
+            )
+        )
+
+    def _list(
+        self,
+        tok: str | None = None,
+        server: str | None = None,
+        host: str | None = None,
+        method: str = "GET",
+    ) -> list[str]:
+        path = "/_matrix/client/v3/publicRooms"
+        if server is not None:
+            path += "?server=" + server
+        channel = self.make_request(
+            method,
+            path,
+            {} if method == "POST" else b"",
+            access_token=tok,
+            custom_headers=[("Host", host)] if host else (),
+        )
+        self.assertEqual(channel.code, 200, channel.json_body)
+        rooms = sorted(r["room_id"] for r in channel.json_body["chunk"])
+        self.assertEqual(channel.json_body["total_room_count_estimate"], len(rooms))
+        return rooms
+
+    def test_directory_per_name(self) -> None:
+        primary = sorted([self.on_primary, self.remote])
+        second = sorted([self.alias_on_second, self.creator_on_second])
+        for method in ("GET", "POST"):
+            self.assertEqual(self._list(self.toks[PRIMARY], method=method), primary)
+            self.assertEqual(self._list(self.toks[SECOND], method=method), second)
+        # Asking for a name lists that name's directory
+        self.assertEqual(self._list(self.toks[PRIMARY], server=SECOND), second)
+        # Without auth: the name of the host the request was sent to
+        self.assertEqual(self._list(host=SECOND), second)
+        self.assertEqual(self._list(host=PRIMARY), primary)
+
+    def test_federation(self) -> None:
+        handler = self.hs.get_room_list_handler()
+        for name, expected in [
+            (PRIMARY, sorted([self.on_primary, self.remote])),
+            (SECOND, sorted([self.alias_on_second, self.creator_on_second])),
+        ]:
+            data = self.get_success(
+                handler.get_local_public_room_list(
+                    from_federation_origin="remote.example", server_name=name
+                )
+            )
+            self.assertEqual(sorted(r["room_id"] for r in data["chunk"]), expected)
+
+    @unittest.override_config({"additional_server_names_shared_room_directory": True})
+    def test_shared(self) -> None:
+        everything = sorted(
+            [self.on_primary, self.alias_on_second, self.creator_on_second, self.remote]
+        )
+        self.assertEqual(self._list(self.toks[PRIMARY]), everything)
+        self.assertEqual(self._list(self.toks[SECOND]), everything)

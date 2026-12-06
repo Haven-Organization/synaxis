@@ -246,6 +246,15 @@ these rules so the call sites stay one-line changes.
   `additional_server_names_list_all_local_aliases: true` lists every name's
   aliases, as stock Synapse lists all local ones. With no additional names
   nothing is filtered.
+- `/publicRooms` (client and federation) lists the directory of one name:
+  on the client API the `server` asked for if it is one of ours, else the
+  requester's name, else the Host's name; over federation the request's
+  destination. A room belongs to the name of its canonical alias if that is
+  ours, else of `rooms.creator` if ours, else the primary. Derived, not
+  stored, so there is no schema change and stock Synapse reads the same
+  data (`RoomWorkerStore._directory_name_clause`). The room list response
+  cache is keyed by name. `additional_server_names_shared_room_directory:
+  true` keeps one directory for all names.
 - `home_server` in register and login responses, OpenID `matrix_server_name`,
   and `/.well-known/matrix/{client,server}` follow the user's or Host's name.
 - Media uploaded by a user gets an mxc URI with that user's domain.
