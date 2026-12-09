@@ -5,7 +5,7 @@ how those patches are tracked and how new upstream releases are merged.
 
 ## Layout
 
-- `main` contains the complete upstream Synapse history, with the Synaxis
+- `develop` contains the complete upstream Synapse history, with the Synaxis
   commits on top. Upstream commits keep their original authors.
 - Upstream is the `upstream` remote, `https://github.com/element-hq/synapse.git`.
   Synaxis follows upstream release tags (`v1.x.y`), not `develop`.
@@ -60,7 +60,7 @@ A Synaxis version has our own number first and the upstream release after a
    starting with a link to the changelog of the Synapse version it is based
    on, at its tag (`https://github.com/element-hq/synapse/blob/v<version>/CHANGES.md`;
    Synapse's GitHub releases only link to that file),
-   commit, and push `main` (not the tag yet).
+   commit, and push `develop` (not the tag yet).
 4. Prove the build before tagging it. Build the package from that commit
    with its `check()` (the full test suite), then:
    1. Install it on a test instance that serves at least two server names,
@@ -82,12 +82,13 @@ A Synaxis version has our own number first and the upstream release after a
    `SHA256SUMS`. Review the draft on GitHub and publish it.
 6. Publishing the release starts the `Synaxis AUR release` workflow, which
    pushes `synaxis` and `synaxis-bin` to the AUR. It takes the packaging from
-   `main` (so step 2 must be on `main`), and fills in `synaxis-bin`'s version,
-   release pkgrel, Python version and checksum from the release's own files.
+   `develop` (so step 2 must be on `develop`), and fills in `synaxis-bin`'s
+   version, release pkgrel, Python version and checksum from the release's own
+   files.
    To push them again for an existing release, run it by hand with the tag.
 
 `synaxis-git` needs nothing: the `Synaxis AUR git` workflow pushes it with a
-new pkgver on every push to `main`, using the `AUR_SSH_PRIVATE_KEY` secret.
+new pkgver on every push to `develop`, using the `AUR_SSH_PRIVATE_KEY` secret.
 The three PKGBUILDs are in `packaging/arch`, `packaging/arch-bin` and
 `packaging/arch-git`; dependency and file changes go into all three.
 
@@ -228,7 +229,7 @@ The script:
 1. Fetches the tag from upstream.
 2. Compares **stock Synapse at the recorded base** with **stock Synapse at the
    new tag**. That is the true set of upstream changes since the last merge.
-3. Compares the recorded base with `main` to get the Synaxis changes, and lists
+3. Compares the recorded base with `develop` to get the Synaxis changes, and lists
    the files changed by both sides.
 4. Merges the new tag into the working tree using the recorded base as the
    merge base, updates `.synaxis/UPSTREAM_BASE`, and leaves the merge

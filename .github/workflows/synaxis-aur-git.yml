@@ -1,5 +1,5 @@
 # Synaxis: keep the synaxis-git package on the AUR current. On every push to
-# main, copy packaging/arch-git (with the shared files from packaging/arch) to
+# develop, copy packaging/arch-git (with the shared files from packaging/arch) to
 # the AUR with pkgver set to the pushed commit, and push it if anything changed.
 #
 # Needs the AUR_SSH_PRIVATE_KEY secret: the private key of the AUR account
@@ -8,7 +8,7 @@ name: Synaxis AUR git
 
 on:
   push:
-    branches: [main]
+    branches: [develop]
   workflow_dispatch:
 
 concurrency:

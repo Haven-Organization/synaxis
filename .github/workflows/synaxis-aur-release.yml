@@ -1,9 +1,9 @@
 # Synaxis: when a release is published, update the synaxis and synaxis-bin
 # packages on the AUR.
 #
-# - synaxis: packaging/arch from main, which must already build the release
+# - synaxis: packaging/arch from develop, which must already build the release
 #   (its pkgver is checked against the tag).
-# - synaxis-bin: packaging/arch-bin from main, with the version, the release
+# - synaxis-bin: packaging/arch-bin from develop, with the version, the release
 #   package's pkgrel, its Python version and its checksum taken from the
 #   release's own files.
 #
@@ -42,10 +42,10 @@ jobs:
       - name: Install tools
         run: pacman -Syu --noconfirm --needed git openssh github-cli
 
-      # The packaging files come from main: the tag itself may predate them.
+      # The packaging files come from develop: the tag itself may predate them.
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: develop
 
       - name: Check the release and fill in synaxis-bin
         run: |
@@ -61,7 +61,7 @@ jobs:
             { echo "::error::Release $TAG is not published"; exit 1; }
           PKGVER=$(cd packaging/arch && source PKGBUILD && echo "$pkgver")
           [ "$PKGVER" = "$VERSION" ] ||
-            { echo "::error::packaging/arch/PKGBUILD on main builds $PKGVER, not $VERSION"; exit 1; }
+            { echo "::error::packaging/arch/PKGBUILD on develop builds $PKGVER, not $VERSION"; exit 1; }
 
           mkdir -p /tmp/release
           gh release download "$TAG" -D /tmp/release -p 'SHA256SUMS' -p "synaxis-$VERSION-*-x86_64.pkg.tar.zst"

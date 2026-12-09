@@ -452,7 +452,7 @@ It is also on the AUR in three forms:
 - [`synaxis-bin`](https://aur.archlinux.org/packages/synaxis-bin) installs the
   release's prebuilt package;
 - [`synaxis-git`](https://aur.archlinux.org/packages/synaxis-git) builds the
-  latest commit on `main`.
+  latest commit on `develop`.
 
 **Switching from Arch's `matrix-synapse`:**
 
