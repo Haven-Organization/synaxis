@@ -262,7 +262,9 @@ The file lists are written to `.git/synaxis-sync/` (`upstream-changes`,
 
 - Search the tree for leftover conflict markers.
 - Refresh the test venv, which also rebuilds the Rust module:
-  `uv pip install --python <venv>/bin/python -e '.[test]'`.
+  `uv pip install --python <venv>/bin/python -e '.[test]' beautifulsoup4 lxml`.
+  Without `beautifulsoup4` and `lxml` the URL preview tests are skipped,
+  but the package's `check()` runs them.
 - Check upstream's new code for things that assume one server name: outbound
   federation requests made for a user (wrap them in `federation_origin()`),
   signing with `hs.signing_key`, comparisons with `hs.hostname`, and new

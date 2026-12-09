@@ -13,7 +13,6 @@ import email
 import json
 import os
 import urllib.parse
-from types import SimpleNamespace
 from typing import Any, BinaryIO
 from unittest.mock import AsyncMock, Mock
 
@@ -1430,23 +1429,22 @@ class MediaTestCase(_MultiDomainCase):
         async def do_preview(url: str, user: UserID, ts: int) -> bytes:
             return json.dumps(previews[url]).encode()
 
-        # URL previews need optional dependencies; the previewer's own state is
-        # all `preview` uses.
-        previewer: Any = SimpleNamespace(
-            server_name=PRIMARY,
-            _is_mine_server_name=lambda name: name in (PRIMARY, SECOND),
-            _cache={},
-            _do_preview=AsyncMock(side_effect=do_preview),
-        )
-        previewer._for_user = lambda og, user: UrlPreviewer._for_user(
-            previewer, og, user
-        )
+        # A real previewer (building one needs none of the optional preview
+        # dependencies), with only the fetching of pages replaced.
+        media = self.hs.config.media
+        media.url_preview_ip_range_allowlist = None  # type: ignore[attr-defined]
+        media.url_preview_ip_range_blocklist = None  # type: ignore[attr-defined]
+        media.url_preview_url_blocklist = []  # type: ignore[attr-defined]
+        media.url_preview_accept_language = ["en"]  # type: ignore[attr-defined]
+        media_repo = self.hs.get_media_repository()
+        previewer = UrlPreviewer(self.hs, media_repo, media_repo.media_storage)
+        previewer._do_preview = AsyncMock(side_effect=do_preview)  # type: ignore[method-assign]
         for url, user, image in (
             ("https://page.example/", UserID("bob", SECOND), f"mxc://{SECOND}/abc"),
             ("https://page.example/", UserID("alice", PRIMARY), f"mxc://{PRIMARY}/abc"),
             ("https://plain.example/", UserID("bob", SECOND), None),
         ):
-            result = self.get_success(UrlPreviewer.preview(previewer, url, user, 0))
+            result = self.get_success(previewer.preview(url, user, 0))
             self.assertEqual(json.loads(result).get("og:image"), image)
         # Each built once, for everyone
-        self.assertEqual(previewer._do_preview.call_count, 2)
+        self.assertEqual(previewer._do_preview.call_count, 2)  # type: ignore[attr-defined]
