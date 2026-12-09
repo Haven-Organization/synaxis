@@ -47,7 +47,6 @@ import attr
 import treq
 from canonicaljson import encode_canonical_json
 from prometheus_client import Counter
-from signedjson.sign import sign_json
 
 from twisted.internet import defer
 from twisted.internet.error import DNSLookupError
@@ -87,6 +86,7 @@ from synapse.logging import opentracing
 from synapse.logging.context import make_deferred_yieldable, run_in_background
 from synapse.logging.opentracing import set_tag, start_active_span, tags
 from synapse.metrics import SERVER_NAME_LABEL
+from synapse.synapse_rust.federation_client import RequestSigner
 from synapse.types import JsonDict
 from synapse.util.async_helpers import AwakenableSleeper, Linearizer, timeout_deferred
 from synapse.util.clock import Clock
@@ -112,6 +112,29 @@ incoming_responses_counter = Counter(
 
 
 MAXINT = sys.maxsize
+
+
+def _parse_destination_strict(destination: str) -> tuple[str, int | None]:
+    """`parse_and_validate_server_name`, except that a port must be 1-5 ASCII
+    digits up to 65535, as https://spec.matrix.org/latest/appendices/#server-name
+    requires.
+
+    Raises:
+        ValueError if the destination is invalid.
+    """
+    host, port = parse_and_validate_server_name(destination)
+    if port is not None:
+        # The port as written. `port` itself came through `int()`, which also
+        # accepts signs, underscores, whitespace and non-ASCII digits.
+        written_port = destination.rsplit(":", 1)[1]
+        if not (
+            written_port.isascii()
+            and written_port.isdigit()
+            and len(written_port) <= 5
+            and port <= 65535
+        ):
+            raise ValueError("Invalid port in destination '%s'" % (destination,))
+    return host, port
 
 
 _next_id = 1
@@ -448,8 +471,11 @@ class MatrixFederationHttpClient:
         tls_client_options_factory: FederationPolicyForHTTPS | None,
     ):
         self.hs = hs
-        self.signing_key = hs.signing_key
         self.server_name = hs.hostname
+        # Synaxis: one signer per server name we sign requests as, made on
+        # first use. The primary's is made now, as upstream does.
+        self._request_signers: dict[str, RequestSigner] = {}
+        self._request_signer = self._signer_for(self.server_name)
 
         self.reactor = hs.get_reactor()
         self.clock = hs.get_clock()
@@ -527,6 +553,24 @@ class MatrixFederationHttpClient:
             name="remote_download_linearizer", max_count=6, clock=self.clock
         )
         self._is_shutdown = False
+
+    def _signer_for(self, origin: str | None) -> RequestSigner:
+        """Synaxis: the signer for requests made as `origin`.
+
+        `origin` None means the name set by `federation_origin()`, else the
+        primary.
+
+        Raises:
+            KeyError: `origin` is not one of our names: never sign as a stranger.
+        """
+        if origin is None:
+            origin = current_federation_origin() or self.server_name
+        signer = self._request_signers.get(origin)
+        if signer is None:
+            key = self.hs.get_signing_key(origin)
+            signer = RequestSigner(origin, f"{key.alg}:{key.version}", bytes(key))
+            self._request_signers[origin] = signer
+        return signer
 
     def shutdown(self) -> None:
         self._is_shutdown = True
@@ -655,7 +699,7 @@ class MatrixFederationHttpClient:
         # Validate server name and log if it is an invalid destination, this is
         # partially to help track down code paths where we haven't validated before here
         try:
-            parse_and_validate_server_name(request.destination)
+            _parse_destination_strict(request.destination)
         except ValueError:
             logger.exception("Invalid destination: %s.", request.destination)
             raise FederationDeniedError(request.destination)
@@ -686,7 +730,6 @@ class MatrixFederationHttpClient:
         )
 
         method_bytes = request.method.encode("ascii")
-        destination_bytes = request.destination.encode("ascii")
         path_bytes = request.path.encode("ascii")
         query_bytes = encode_query_args(request.query)
 
@@ -725,29 +768,25 @@ class MatrixFederationHttpClient:
             while not self._is_shutdown:
                 try:
                     json = request.get_json()
+                    data: bytes | None = None
                     if json:
                         headers_dict[b"Content-Type"] = [b"application/json"]
-                        auth_headers = self.build_auth_headers(
-                            destination_bytes,
-                            method_bytes,
-                            url_to_sign_bytes,
-                            json,
-                            origin=request.origin,
-                        )
                         data = encode_canonical_json(json)
                         producer: Optional[IBodyProducer] = QuieterFileBodyProducer(
                             BytesIO(data), cooperator=self._cooperator
                         )
                     else:
                         producer = None
-                        auth_headers = self.build_auth_headers(
-                            destination_bytes,
+
+                    headers_dict[b"Authorization"] = [
+                        self._signer_for(request.origin).authorization(
                             method_bytes,
                             url_to_sign_bytes,
-                            origin=request.origin,
+                            request.destination,
+                            None,
+                            data,
                         )
-
-                    headers_dict[b"Authorization"] = auth_headers
+                    ]
 
                     logger.debug(
                         "{%s} [%s] Sending request: %s %s; timeout %fs",
@@ -974,49 +1013,15 @@ class MatrixFederationHttpClient:
         Returns:
             A list of headers to be added as "Authorization:" headers
         """
-        if not destination and not destination_is:
-            raise ValueError(
-                "At least one of the arguments destination and destination_is "
-                "must be a nonempty bytestring."
+        return [
+            self._signer_for(origin).authorization(
+                method,
+                url_bytes,
+                None if destination is None else destination.decode("ascii"),
+                None if destination_is is None else destination_is.decode("ascii"),
+                None if content is None else encode_canonical_json(content),
             )
-
-        if origin is None:
-            origin = current_federation_origin() or self.server_name
-        # Raises KeyError for a name that is not ours: never sign as a stranger.
-        signing_key = self.hs.get_signing_key(origin)
-
-        request: JsonDict = {
-            "method": method.decode("ascii"),
-            "uri": url_bytes.decode("ascii"),
-            "origin": origin,
-        }
-
-        if destination is not None:
-            request["destination"] = destination.decode("ascii")
-
-        if destination_is is not None:
-            request["destination_is"] = destination_is.decode("ascii")
-
-        if content is not None:
-            request["content"] = content
-
-        request = sign_json(request, origin, signing_key)
-
-        auth_headers = []
-
-        for key, sig in request["signatures"][origin].items():
-            auth_headers.append(
-                (
-                    'X-Matrix origin="%s",key="%s",sig="%s",destination="%s"'
-                    % (
-                        origin,
-                        key,
-                        sig,
-                        request.get("destination") or request["destination_is"],
-                    )
-                ).encode("ascii")
-            )
-        return auth_headers
+        ]
 
     @overload
     async def put_json(
