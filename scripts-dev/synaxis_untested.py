@@ -3,6 +3,7 @@
 # List the lines Synaxis adds to stock Synapse that no test runs.
 #
 # Usage: scripts-dev/synaxis_untested.py <coverage.json> [--summary]
+#        scripts-dev/synaxis_untested.py <coverage.json> --baseline <file> [--update]
 #
 # The coverage file comes from running the Synaxis tests under coverage (see
 # scripts-dev/synaxis-check.sh --coverage). The lines compared are those
@@ -10,6 +11,11 @@
 # so after an upstream merge this shows any Synaxis code the tests no longer
 # reach. Lines that are not code (comments, docstrings, blank lines) are never
 # listed. See SYNAXIS.md, "Tests for the Synaxis changes".
+#
+# With --baseline, only lines missing from the baseline file are listed, and
+# the exit code is 1 if there are any. Lines are matched by file and text, not
+# number, so code moving around does not count as new. --update rewrites the
+# baseline with the current list instead.
 
 import json
 import re
@@ -39,11 +45,58 @@ def added_lines(base: str) -> dict[str, set[int]]:
     return lines
 
 
+def untested(files: dict, base: str) -> list[str]:
+    """`path: line text` of every untested Synaxis line, sorted."""
+    result = []
+    for path, added in sorted(added_lines(base).items()):
+        report = files.get(path)
+        if report is None:
+            result.append(f"{path}: <not imported by any Synaxis test>")
+            continue
+        with open(path) as src:
+            text = src.read().splitlines()
+        for n in sorted(added & set(report["missing_lines"])):
+            result.append(f"{path}: {text[n - 1].strip()}")
+    return result
+
+
+def compare_with_baseline(files: dict, base: str, path: str, update: bool) -> int:
+    current = untested(files, base)
+    if update:
+        with open(path, "w") as f:
+            f.write(
+                "# Synaxis lines no Synaxis test runs, accepted as such (SYNAXIS.md,\n"
+                '# "Tests for the Synaxis changes"). Written by\n'
+                "# scripts-dev/synaxis-check.sh --coverage --update-baseline.\n"
+            )
+            f.writelines(line + "\n" for line in current)
+        print(f"Wrote {len(current)} lines to {path}")
+        return 0
+    with open(path) as f:
+        accepted = {line.rstrip("\n") for line in f if not line.startswith("#")}
+    new = [line for line in current if line not in accepted]
+    gone = sorted(accepted - set(current))
+    if gone:
+        print(f"Now tested or removed since the baseline ({len(gone)}):")
+        for line in gone:
+            print(f"    {line}")
+    if new:
+        print(f"Untested Synaxis lines not in the baseline ({len(new)}):")
+        for line in new:
+            print(f"    {line}")
+        return 1
+    print(f"No untested Synaxis lines beyond the {len(accepted)} in the baseline.")
+    return 0
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__ or "usage: synaxis_untested.py <coverage.json>", file=sys.stderr)
         return 2
-    summary = "--summary" in sys.argv[2:]
+    args = sys.argv[2:]
+    summary = "--summary" in args
+    baseline_path = args[args.index("--baseline") + 1] if "--baseline" in args else None
+    update = "--update" in args
 
     with open(".synaxis/UPSTREAM_BASE") as f:
         base = re.search(r"^commit: (\S+)", f.read(), re.M)
@@ -51,6 +104,9 @@ def main() -> int:
 
     with open(sys.argv[1]) as f:
         files = json.load(f)["files"]
+
+    if baseline_path is not None:
+        return compare_with_baseline(files, base.group(1), baseline_path, update)
 
     total_added = total_missing = 0
     for path, added in sorted(added_lines(base.group(1)).items()):

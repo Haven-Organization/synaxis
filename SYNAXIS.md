@@ -117,6 +117,9 @@ upstream never touches, so a merge cannot drop or rewrite them:
 | Module | Covers |
 | --- | --- |
 | `test_multi_domain.py` | Several server names from one deployment, every separation switch |
+| `test_multi_domain_federation.py` | Multi-domain: federation in and out, rooms, visibility, signing keys |
+| `test_multi_domain_clients.py` | Multi-domain: sync, accounts, email, bridges, notices, media, statistics |
+| `test_multi_domain_config.py` | Multi-domain: configuration checks, key generation, bridge registrations |
 | `test_media_range.py` | HTTP Range requests for local media |
 | `test_remote_media.py` | Legacy media endpoints over federation, remote media fallback |
 | `test_upload_size_override.py` | Per-user upload size overrides |
@@ -137,27 +140,37 @@ scripts-dev/synaxis-check.sh -j8
 The script fails if a test fails or if one of the modules above is missing.
 Run it after every upstream merge and before every release.
 
-To find Synaxis code that no test runs:
+To check that the tests still reach every Synaxis change:
 
 ```sh
 scripts-dev/synaxis-check.sh --coverage
 ```
 
-This runs the same tests under `coverage` (one process, so slower) and lists
-every line Synaxis adds or changes relative to `.synaxis/UPSTREAM_BASE` that
-no test executed. After a merge, a line in that list that was not there before
-means upstream moved or replaced the code around it: check that the Synaxis
-change still works there. A new Synaxis change should come with tests that
-keep it off the list. Set `PYTHON` to the venv's interpreter if `python` is
-not it.
+This runs the same tests under `coverage` (one process, so a few minutes)
+and finds every line Synaxis adds or changes relative to
+`.synaxis/UPSTREAM_BASE` that no test executed. It fails if any of them is
+not in `.synaxis/untested-baseline`, the short list of lines accepted as
+untested (defensive error branches, fallbacks that cannot be reached, and a
+PostgreSQL-only line, as the tests run on SQLite). Lines are matched by file
+and text, so code moving in a merge does not trip it.
+
+A new entry after a merge usually means upstream moved or replaced the code
+around a Synaxis change, so the tests no longer reach it: check that the
+change still works there and fix the tests or the code. A new Synaxis change
+should come with tests that keep it off the list. Only when a line really
+cannot be tested, accept the current list with
+`scripts-dev/synaxis-check.sh --coverage --update-baseline` and commit the
+baseline. The full list with line numbers is written to
+`.git/synaxis-check/untested.txt`. Set `PYTHON` to the venv's interpreter if
+`python` is not it.
 
 When adding a Synaxis change, add its tests to `tests/synaxis/` (a new
 module goes into `EXPECTED_MODULES` in the script and into the table above).
 
 ### Database changes
 
-The size overrides add two tables, created by deltas in
-`synapse/storage/schema/main/delta/95/`:
+Synaxis's database changes are deltas in
+`synapse/storage/schema/main/delta/95/`. The size overrides add two tables:
 
 - `upload_size_override`, by `50_synaxis_upload_size_override.sql`
 - `download_size_override`, by `51_synaxis_download_size_override.sql`
@@ -165,12 +178,21 @@ The size overrides add two tables, created by deltas in
 Stock Synapse ignores the tables, so rolling back to stock Synapse of the same
 version stays safe.
 
+Multi-domain support also changes one table: `95/52_synaxis_user_threepids_per_name`
+makes an email address or phone number unique per account instead of across
+the deployment (MULTI_DOMAIN.md, "Migration", says how to undo it).
+
+Put a new Synaxis delta in the directory of the current `SCHEMA_VERSION`
+(`synapse/storage/schema/__init__.py`). Synapse runs the deltas of the
+version a database is at and of every later version, so a delta added to an
+older directory never runs on a database that has already moved past it.
+
 A new database is built from the newest snapshot in
 `synapse/storage/schema/main/full_schemas/` plus the deltas after it, so a
 Synaxis delta in a directory at or below that snapshot would be skipped. When
 an upstream merge adds a snapshot at or above 95, copy the Synaxis deltas into
 the first delta directory after the snapshot under new file names. They use
-`CREATE TABLE IF NOT EXISTS`, so running them twice is harmless.
+`IF NOT EXISTS` or rebuild the table, so running them twice is harmless.
 
 Keep this table and the list in `README.md` up to date whenever a patch is
 added, changed or dropped.
@@ -244,7 +266,7 @@ The file lists are written to `.git/synaxis-sync/` (`upstream-changes`,
   python -m twisted.trial -j8 tests
   ```
 
-  Compare the `--coverage` list with the one from before the merge.
+  `--coverage` fails if a Synaxis line is no longer reached by any test.
 
 - Check whether `synapse/storage/schema/main/full_schemas/` gained a snapshot
   (see "Database changes").

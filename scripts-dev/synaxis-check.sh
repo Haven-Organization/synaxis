@@ -3,7 +3,11 @@
 # Run the tests that cover every Synaxis change to stock Synapse.
 #
 # Usage: scripts-dev/synaxis-check.sh             run the Synaxis tests
-#        scripts-dev/synaxis-check.sh --coverage  also list Synaxis code no test runs
+#        scripts-dev/synaxis-check.sh --coverage  also fail on Synaxis code no
+#                                                 test runs, beyond the accepted
+#                                                 list in .synaxis/untested-baseline
+#        scripts-dev/synaxis-check.sh --coverage --update-baseline
+#                                                 accept the current list
 #
 # Run it after every upstream merge and before every release (SYNAXIS.md).
 # It fails if any Synaxis test fails or if a Synaxis test module has gone
@@ -28,6 +32,9 @@ EXPECTED_MODULES=(
     test_download_size_override
     test_media_range
     test_multi_domain
+    test_multi_domain_clients
+    test_multi_domain_config
+    test_multi_domain_federation
     test_partial_state_resync
     test_remote_media
     test_upload_size_override
@@ -43,10 +50,12 @@ done
 [[ $missing -eq 0 ]] || exit 1
 
 coverage=0
+update_baseline=()
 trial_args=()
 for arg in "$@"; do
     case "$arg" in
     --coverage) coverage=1 ;;
+    --update-baseline) update_baseline=(--update) ;;
     *) trial_args+=("$arg") ;;
     esac
 done
@@ -62,4 +71,7 @@ mkdir -p "$out"
 "$PYTHON" -m coverage run --data-file="$out/coverage" --source=synapse \
     -m twisted.trial "${SYNAXIS_TESTS[@]}" "${CHANGED_UPSTREAM_TESTS[@]}"
 "$PYTHON" -m coverage json --data-file="$out/coverage" -o "$out/coverage.json" -q
-"$PYTHON" scripts-dev/synaxis_untested.py "$out/coverage.json"
+"$PYTHON" scripts-dev/synaxis_untested.py "$out/coverage.json" >"$out/untested.txt"
+echo "All untested Synaxis lines, with line numbers: $out/untested.txt"
+"$PYTHON" scripts-dev/synaxis_untested.py "$out/coverage.json" \
+    --baseline .synaxis/untested-baseline "${update_baseline[@]}"

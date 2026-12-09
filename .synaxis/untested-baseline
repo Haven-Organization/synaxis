@@ -1,0 +1,19 @@
+# Synaxis lines no Synaxis test runs, accepted as such (SYNAXIS.md,
+# "Tests for the Synaxis changes"). Written by
+# scripts-dev/synaxis-check.sh --coverage --update-baseline.
+synapse/federation/federation_server.py: except Exception:
+synapse/federation/federation_server.py: return False  # let normal processing deal with malformed content
+synapse/federation/persistence.py: raise RuntimeError("Cannot persist a transaction with no transaction_id")
+synapse/federation/transport/server/_base.py: return
+synapse/handlers/federation.py: if not await self._event_auth_handler.is_local_host_in_room(
+synapse/handlers/federation.py: if await self._event_auth_handler.is_local_host_in_room(room_id):
+synapse/handlers/federation.py: invitee_server_name = get_domain_from_id(event.state_key)
+synapse/handlers/federation.py: event.internal_metadata.send_on_behalf_of = (
+synapse/handlers/message.py: return
+synapse/handlers/register.py: server_name = self.hs.hostname
+synapse/handlers/send_email.py: from_string = smtp["notif_from"]
+synapse/push/mailer.py: return self.hs.config.server.public_baseurl
+synapse/rest/client/login.py: server_name = self.hs.hostname
+synapse/rest/client/register.py: requires_token = config.registration.registration_requires_token
+synapse/storage/databases/main/roommember.py: raise Exception("Invalid host name")
+synapse/storage/databases/main/user_directory.py: ordering_arguments += ("%:" + searcher_server_name,)
