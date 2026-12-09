@@ -8,8 +8,8 @@ deployment can be the homeserver for `example.org` and `example.com` (and more)
 at the same time, with one database, one media store and one set of workers,
 and without storing anything twice.
 
-The current release is **Synaxis 0.1.0**, based on **Synapse v1.166.0** (full
-version `0.1.0+synapse.1.166.0`). Synaxis tracks upstream Synapse releases.
+The current release is **Synaxis 0.2.0**, based on **Synapse v1.167.0** (full
+version `0.2.0+synapse.1.167.0`). Synaxis tracks upstream Synapse releases.
 Everything not described here behaves exactly like stock Synapse, so the
 [upstream documentation](https://element-hq.github.io/synapse/latest/) applies
 as is. The original Synapse README is kept in [README.rst](README.rst).
@@ -424,7 +424,7 @@ max_download_size_override_limit: 4G
 
 The federation version endpoint (`/_matrix/federation/v1/version`), which
 federation testers, server lists and client developer tools display, reports
-`{"name": "Synaxis", "version": "0.1.0+synapse.1.166.0"}`. The `Server` header,
+`{"name": "Synaxis", "version": "0.2.0+synapse.1.167.0"}`. The `Server` header,
 the User-Agent of outgoing requests and the admin API's `server_version` keep
 the Synapse version, so tools that read it to decide what the server supports
 keep working.
@@ -461,7 +461,7 @@ It is also on the AUR in three forms:
    `matrix-synapse`:
 
    ```sh
-   pacman -U synaxis-0.1.0+synapse.1.166.0-2-x86_64.pkg.tar.zst
+   pacman -U synaxis-0.2.0+synapse.1.167.0-1-x86_64.pkg.tar.zst
    ```
 
 3. If you edited `/etc/synapse/log_config.yaml`, pacman has saved your copy as

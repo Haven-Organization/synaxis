@@ -16,7 +16,7 @@ that read it to decide what the server supports keep working.
 
 import importlib.metadata
 
-SYNAXIS_VERSION = "0.1.0"
+SYNAXIS_VERSION = "0.2.0"
 """Bumped for every release: minor for a new feature, patch for fixes or an
 upstream merge on its own. The package build checks it matches `pkgver`."""
 
