@@ -3338,3 +3338,134 @@ class MultiDomainOutboundOriginTestCase(unittest.HomeserverTestCase):
             )
             self.assertEqual(channel.code, 200, channel.json_body)
         self.assertEqual(self.origins, [SECOND, SECOND, SECOND])
+
+
+class MultiDomainThreepidsTestCase(unittest.HomeserverTestCase):
+    """Each name's accounts may use the same email address, unless
+    `additional_server_names_shared_threepids` is set."""
+
+    servlets = [login.register_servlets, register.register_servlets]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        key_path = self.mktemp()
+        _write_key(key_path, "b_1")
+        config["additional_server_names"] = [
+            {"server_name": SECOND, "signing_key_path": key_path}
+        ]
+        return config
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.store = hs.get_datastores().main
+        self.users: dict[str, str] = {}
+        password_hash = self.get_success(hs.get_auth_handler().hash("pass-123-xyz"))
+        for localpart, name in (
+            ("alice", PRIMARY),
+            ("carol", PRIMARY),
+            ("bob", SECOND),
+        ):
+            self.users[localpart] = self.get_success(
+                hs.get_registration_handler().register_user(
+                    localpart=localpart,
+                    server_name=name,
+                    password_hash=password_hash,
+                )
+            )
+
+    def _add(self, localpart: str, address: str = "same@example.org") -> None:
+        self.get_success(
+            self.store.user_add_threepid(self.users[localpart], "email", address, 1, 1)
+        )
+
+    def _owners(self, address: str = "same@example.org") -> list[str]:
+        return sorted(
+            self.get_success(self.store.get_user_ids_by_threepid("email", address))
+        )
+
+    def _login(self, host: str) -> str | None:
+        channel = self.make_request(
+            "POST",
+            "/_matrix/client/v3/login",
+            {
+                "type": "m.login.password",
+                "identifier": {
+                    "type": "m.id.thirdparty",
+                    "medium": "email",
+                    "address": "same@example.org",
+                },
+                "password": "pass-123-xyz",
+            },
+            shorthand=False,
+            custom_headers=[("Host", host)],
+        )
+        return channel.json_body.get("user_id")
+
+    def test_same_address_on_each_name(self) -> None:
+        self._add("alice")
+        self._add("bob")
+        self.assertEqual(
+            self._owners(), sorted([self.users["alice"], self.users["bob"]])
+        )
+        get = self.store.get_user_id_by_threepid
+        self.assertEqual(
+            self.get_success(get("email", "same@example.org", server_name=SECOND)),
+            self.users["bob"],
+        )
+        self.assertEqual(
+            self.get_success(get("email", "same@example.org", server_name=PRIMARY)),
+            self.users["alice"],
+        )
+        # Logging in by email gets the account of the name logged in to
+        self.assertEqual(self._login(PRIMARY), self.users["alice"])
+        self.assertEqual(self._login(SECOND), self.users["bob"])
+
+        # Adding it to another account of the same name moves it, as in stock
+        self._add("carol")
+        self.assertEqual(
+            self._owners(), sorted([self.users["carol"], self.users["bob"]])
+        )
+
+    def test_fallback_to_only_account(self) -> None:
+        self._add("alice")
+        self.assertEqual(self._login(SECOND), self.users["alice"])
+
+    @unittest.override_config({"additional_server_names_strict_hosts": True})
+    def test_no_fallback_with_strict_hosts(self) -> None:
+        self._add("alice")
+        self.assertIsNone(self._login(SECOND))
+        self.assertEqual(self._login(PRIMARY), self.users["alice"])
+
+    def _register_token(self, host: str) -> FakeChannel:
+        self.hs.get_send_email_handler()._sendmail = AsyncMock()  # type: ignore[method-assign]
+        return self.make_request(
+            "POST",
+            "/_matrix/client/v3/register/email/requestToken",
+            {"client_secret": "foobar", "email": "same@example.org", "send_attempt": 1},
+            shorthand=False,
+            custom_headers=[("Host", host)],
+        )
+
+    @unittest.override_config(
+        {
+            "public_baseurl": "https://test_server",
+            "email": {
+                "smtp_host": "mail_server",
+                "smtp_port": 2525,
+                "notif_from": "sender@host",
+            },
+            "request_token_inhibit_3pid_errors": False,
+        }
+    )
+    def test_register_with_address_of_other_name(self) -> None:
+        self._add("alice")
+        channel = self._register_token(SECOND)
+        self.assertEqual(channel.code, 200, channel.json_body)
+        channel = self._register_token(PRIMARY)
+        self.assertEqual(channel.code, 400, channel.json_body)
+        self.assertEqual(channel.json_body["errcode"], "M_THREEPID_IN_USE")
+
+    @unittest.override_config({"additional_server_names_shared_threepids": True})
+    def test_shared_threepids(self) -> None:
+        self._add("alice")
+        self._add("bob")
+        self.assertEqual(self._owners(), [self.users["bob"]])

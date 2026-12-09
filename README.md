@@ -148,6 +148,7 @@ by default) lets their users see each other's things again:
 | `additional_server_names_shared_room_previews` | Users preview and report rooms only other names are in |
 | `additional_server_names_shared_server_notices` | Every name's notices come from the primary's notices user |
 | `additional_server_names_shared_bridges` | Every bridge's protocols are listed and queried for every name's users |
+| `additional_server_names_shared_threepids` | An email address or phone number belongs to one account across all names |
 
 Two more switches, also off by default, separate the names further:
 
@@ -222,6 +223,17 @@ user's own name.
   server admins manage every name's aliases. Set
   `additional_server_names_aliases_on_any_name: true` to let users use any
   name.
+- **Email addresses and phone numbers per name.** Each name's accounts may
+  use the same address, as on separate servers: registering or adding an
+  address checks only the name the account is on, and adding it to another
+  account of the same name moves it there, as in stock Synapse. Logging in
+  or resetting a password by address finds the account of the host's name,
+  or, without `additional_server_names_strict_hosts`, the only account
+  that has it. The admin API's lookup by address
+  (`/_synapse/admin/v1/threepid/<medium>/users/<address>`) takes
+  `?server_name=` to pick a name's account (the primary's by default). Set
+  `additional_server_names_shared_threepids: true` to keep each address to
+  one account across all names, as before.
 - **Accounts tied to their name's hosts (optional).** By default an account
   works through any of your names' hosts, and a bare username on one name's
   host logs into the only account of that username on another. Set
@@ -275,7 +287,8 @@ user's own name.
   `POST /_synapse/admin/v1/multi_domain/retire` deactivates an additional
   name's users and, once they have left their rooms, deletes their accounts;
   then remove `additional_server_names` and install stock Synapse. History
-  stays, as for any departed user.
+  stays, as for any departed user. Before starting stock Synapse, restore
+  its unique constraint on addresses (see MULTI_DOMAIN.md, "Migration").
 
 The design, every decision and the implementation notes are in
 [MULTI_DOMAIN.md](MULTI_DOMAIN.md).

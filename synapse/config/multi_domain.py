@@ -295,6 +295,7 @@ class MultiDomainConfig(Config):
             "additional_server_names_shared_server_notices"
         )
         self.shared_bridges = flag("additional_server_names_shared_bridges")
+        self.shared_threepids = flag("additional_server_names_shared_threepids")
 
         # Every name we are the homeserver for, the primary included.
         self.server_names: frozenset[str] = frozenset(

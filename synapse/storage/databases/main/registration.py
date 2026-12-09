@@ -47,7 +47,14 @@ from synapse.storage.databases.main.stats import StatsStore
 from synapse.storage.types import Cursor
 from synapse.storage.util.id_generators import IdGenerator
 from synapse.storage.util.sequence import build_sequence_generator
-from synapse.types import JsonDict, StrCollection, UserID, UserInfo, localpart_key
+from synapse.types import (
+    JsonDict,
+    StrCollection,
+    UserID,
+    UserInfo,
+    get_domain_from_id,
+    localpart_key,
+)
 from synapse.util.caches.descriptors import cached
 from synapse.util.duration import Duration
 from synapse.util.iterutils import batch_iter
@@ -1176,24 +1183,47 @@ class RegistrationWorkerStore(StatsStore, CacheInvalidationWorkerStore):
 
         return str(next_id)
 
-    async def get_user_id_by_threepid(self, medium: str, address: str) -> str | None:
+    async def get_user_id_by_threepid(
+        self,
+        medium: str,
+        address: str,
+        server_name: str | None = None,
+        fallback_to_other_names: bool = False,
+    ) -> str | None:
         """Returns user id from threepid
 
         Args:
             medium: threepid medium e.g. email
             address: threepid address e.g. me@example.com. This must already be
                 in canonical form.
+            server_name: Synaxis: which of our names to look on. Each name's
+                accounts may use the same address, as on servers of their own
+                (unless `additional_server_names_shared_threepids` is set).
+                None prefers the primary's account.
+            fallback_to_other_names: Synaxis: if `server_name` has no account
+                with the address, use the account of another name if exactly
+                one has it.
 
         Returns:
             The user ID or None if no user id/threepid mapping exists
         """
         user_id = await self.db_pool.runInteraction(
-            "get_user_id_by_threepid", self.get_user_id_by_threepid_txn, medium, address
+            "get_user_id_by_threepid",
+            self.get_user_id_by_threepid_txn,
+            medium,
+            address,
+            server_name,
+            fallback_to_other_names,
         )
         return user_id
 
     def get_user_id_by_threepid_txn(
-        self, txn: LoggingTransaction, medium: str, address: str
+        self,
+        txn: LoggingTransaction,
+        medium: str,
+        address: str,
+        server_name: str | None = None,
+        fallback_to_other_names: bool = False,
     ) -> str | None:
         """Returns user id from threepid
 
@@ -1201,16 +1231,46 @@ class RegistrationWorkerStore(StatsStore, CacheInvalidationWorkerStore):
             txn:
             medium: threepid medium e.g. email
             address: threepid address e.g. me@example.com
+            server_name, fallback_to_other_names: see `get_user_id_by_threepid`
 
         Returns:
             user id, or None if no user id/threepid mapping exists
         """
-        return self.db_pool.simple_select_one_onecol_txn(
-            txn,
-            "user_threepids",
-            {"medium": medium, "address": address},
-            "user_id",
-            True,
+        user_ids = self.get_user_ids_by_threepid_txn(txn, medium, address)
+        if not user_ids:
+            return None
+        multi_domain = self.hs.config.multi_domain
+        if server_name is not None and not multi_domain.shared_threepids:
+            own = [u for u in user_ids if get_domain_from_id(u) == server_name]
+            if own:
+                return own[0]
+            if fallback_to_other_names and len(user_ids) == 1:
+                return user_ids[0]
+            return None
+        # The primary's account first, as when the address was unique
+        primary = self.hs.hostname
+        return sorted(user_ids, key=lambda u: (get_domain_from_id(u) != primary, u))[0]
+
+    async def get_user_ids_by_threepid(self, medium: str, address: str) -> list[str]:
+        """Synaxis: every account with the threepid, one per name at most
+        (several names' accounts may use the same address)."""
+        return await self.db_pool.runInteraction(
+            "get_user_ids_by_threepid",
+            self.get_user_ids_by_threepid_txn,
+            medium,
+            address,
+        )
+
+    def get_user_ids_by_threepid_txn(
+        self, txn: LoggingTransaction, medium: str, address: str
+    ) -> list[str]:
+        return list(
+            self.db_pool.simple_select_onecol_txn(
+                txn,
+                "user_threepids",
+                {"medium": medium, "address": address},
+                "user_id",
+            )
         )
 
     async def user_add_threepid(
@@ -1221,11 +1281,28 @@ class RegistrationWorkerStore(StatsStore, CacheInvalidationWorkerStore):
         validated_at: int,
         added_at: int,
     ) -> None:
-        await self.db_pool.simple_upsert(
-            "user_threepids",
-            {"medium": medium, "address": address},
-            {"user_id": user_id, "validated_at": validated_at, "added_at": added_at},
-        )
+        def _add(txn: LoggingTransaction) -> None:
+            # Synaxis: an address belongs to one account per name, as on
+            # servers of their own (one in all with
+            # `additional_server_names_shared_threepids`). As in stock Synapse,
+            # adding it moves it from the account of the same name that had it.
+            shared = self.hs.config.multi_domain.shared_threepids
+            name = get_domain_from_id(user_id)
+            for other in self.get_user_ids_by_threepid_txn(txn, medium, address):
+                if other != user_id and (shared or get_domain_from_id(other) == name):
+                    self.db_pool.simple_delete_txn(
+                        txn,
+                        "user_threepids",
+                        {"user_id": other, "medium": medium, "address": address},
+                    )
+            self.db_pool.simple_upsert_txn(
+                txn,
+                "user_threepids",
+                {"medium": medium, "address": address, "user_id": user_id},
+                {"validated_at": validated_at, "added_at": added_at},
+            )
+
+        await self.db_pool.runInteraction("user_add_threepid", _add)
 
     async def user_get_threepids(self, user_id: str) -> list[ThreepidResult]:
         results = cast(

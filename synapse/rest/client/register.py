@@ -153,8 +153,9 @@ class EmailRegisterRequestTokenRestServlet(RestServlet):
             request, "email", email
         )
 
+        # Synaxis: in use by an account of the name registered on (the Host's)
         existing_user_id = await self.hs.get_datastores().main.get_user_id_by_threepid(
-            "email", email
+            "email", email, server_name=self.hs.get_server_name_for_request(request)
         )
 
         if existing_user_id is not None:
@@ -232,8 +233,9 @@ class MsisdnRegisterRequestTokenRestServlet(RestServlet):
             request, "msisdn", msisdn
         )
 
+        # Synaxis: in use by an account of the name registered on (the Host's)
         existing_user_id = await self.hs.get_datastores().main.get_user_id_by_threepid(
-            "msisdn", msisdn
+            "msisdn", msisdn, server_name=self.hs.get_server_name_for_request(request)
         )
 
         if existing_user_id is not None:
@@ -749,8 +751,9 @@ class RegisterRestServlet(RestServlet):
                             except ValueError as e:
                                 raise SynapseError(400, str(e))
 
+                        # Synaxis: in use on the name registered on
                         existing_user_id = await self.store.get_user_id_by_threepid(
-                            medium, address
+                            medium, address, server_name=server_name
                         )
 
                         if existing_user_id is not None:

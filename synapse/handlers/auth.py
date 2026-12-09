@@ -1245,8 +1245,14 @@ class AuthHandler:
 
             # No password providers were able to handle this 3pid
             # Check local store
+            # Synaxis: the account of the login's name; another name's only if
+            # it is the only account with the address and
+            # `additional_server_names_strict_hosts` is off.
             user_id = await self.hs.get_datastores().main.get_user_id_by_threepid(
-                medium, address
+                medium,
+                address,
+                server_name=server_name,
+                fallback_to_other_names=(not self.hs.config.multi_domain.strict_hosts),
             )
             if not user_id:
                 logger.warning(

@@ -117,18 +117,17 @@ class EmailPasswordRequestTokenRestServlet(RestServlet):
         # This avoids a potential account hijack by requesting a password reset to
         # an email address which is controlled by the attacker but which, after
         # canonicalisation, matches the one in our database.
-        existing_user_id = await self.hs.get_datastores().main.get_user_id_by_threepid(
-            "email", body.email
-        )
-        # Synaxis: with `additional_server_names_strict_hosts`, an address of
-        # another name's account is unknown here, as on a server of its own.
+        # Synaxis: the account of the Host's name; another name's only if it is
+        # the only account with the address and
+        # `additional_server_names_strict_hosts` is off, as on a server of its
+        # own an address of another name's account is unknown.
         strict = self.hs.get_strict_server_name_for_request(request)
-        if (
-            existing_user_id is not None
-            and strict is not None
-            and get_domain_from_id(existing_user_id) != strict
-        ):
-            existing_user_id = None
+        existing_user_id = await self.hs.get_datastores().main.get_user_id_by_threepid(
+            "email",
+            body.email,
+            server_name=self.hs.get_server_name_for_request(request),
+            fallback_to_other_names=strict is None,
+        )
 
         if existing_user_id is None:
             if self.config.server.request_token_inhibit_3pid_errors:
@@ -236,17 +235,14 @@ class PasswordRestServlet(RestServlet):
                         except ValueError as e:
                             raise SynapseError(400, str(e))
                     # if using email, we must know about the email they're authing with!
-                    threepid_user_id = await self.datastore.get_user_id_by_threepid(
-                        threepid["medium"], threepid["address"]
-                    )
                     # Synaxis: see `EmailPasswordRequestTokenRestServlet`
                     strict = self.hs.get_strict_server_name_for_request(request)
-                    if (
-                        threepid_user_id
-                        and strict is not None
-                        and get_domain_from_id(threepid_user_id) != strict
-                    ):
-                        threepid_user_id = None
+                    threepid_user_id = await self.datastore.get_user_id_by_threepid(
+                        threepid["medium"],
+                        threepid["address"],
+                        server_name=self.hs.get_server_name_for_request(request),
+                        fallback_to_other_names=strict is None,
+                    )
                     if not threepid_user_id:
                         raise SynapseError(
                             404, "Email address not found", Codes.NOT_FOUND
@@ -400,7 +396,12 @@ class EmailThreepidRequestTokenRestServlet(RestServlet):
             # Raise if the provided next_link value isn't valid
             assert_valid_next_link(self.hs, body.next_link)
 
-        existing_user_id = await self.store.get_user_id_by_threepid("email", body.email)
+        # Synaxis: in use by an account of the Host's name
+        existing_user_id = await self.store.get_user_id_by_threepid(
+            "email",
+            body.email,
+            server_name=self.hs.get_server_name_for_request(request),
+        )
 
         if existing_user_id is not None:
             if self.config.server.request_token_inhibit_3pid_errors:
@@ -483,7 +484,10 @@ class MsisdnThreepidRequestTokenRestServlet(RestServlet):
             # Raise if the provided next_link value isn't valid
             assert_valid_next_link(self.hs, body.next_link)
 
-        existing_user_id = await self.store.get_user_id_by_threepid("msisdn", msisdn)
+        # Synaxis: in use by an account of the Host's name
+        existing_user_id = await self.store.get_user_id_by_threepid(
+            "msisdn", msisdn, server_name=self.hs.get_server_name_for_request(request)
+        )
 
         if existing_user_id is not None:
             if self.hs.config.server.request_token_inhibit_3pid_errors:

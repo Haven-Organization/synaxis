@@ -35,7 +35,12 @@ from synapse.replication.http.push import (
     ReplicationDeleteAllPushersForUserRestServlet,
     ReplicationRemovePusherRestServlet,
 )
-from synapse.types import JsonDict, RoomStreamToken, StrCollection
+from synapse.types import (
+    JsonDict,
+    RoomStreamToken,
+    StrCollection,
+    get_domain_from_id,
+)
 from synapse.util.async_helpers import concurrently_execute
 from synapse.util.threepids import canonicalise_email
 
@@ -132,8 +137,11 @@ class PusherPool:
         """
 
         if kind == "email":
+            # Synaxis: among the accounts of the user's own name
             email_owner = await self.store.get_user_id_by_threepid(
-                "email", canonicalise_email(pushkey)
+                "email",
+                canonicalise_email(pushkey),
+                server_name=get_domain_from_id(user_id),
             )
             if email_owner != user_id:
                 raise SynapseError(400, "Email not found", Codes.THREEPID_NOT_FOUND)

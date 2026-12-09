@@ -1,0 +1,30 @@
+--
+-- This file is licensed under the Affero General Public License (AGPL) version 3.
+--
+-- See the GNU Affero General Public License for more details:
+-- <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+-- Synaxis: each server name's accounts may use the same email address or
+-- phone number, as on servers of their own. The address was unique in the
+-- whole table (`medium_address`); it is now unique per account, and
+-- `user_add_threepid` keeps it to one account per name.
+--
+-- To go back to stock Synapse, which needs `medium_address` again, first
+-- remove all but one account's copy of any address used by several names.
+
+-- SQLite cannot drop a table constraint, so the table is rebuilt.
+CREATE TABLE user_threepids_synaxis (
+    user_id TEXT NOT NULL,
+    medium TEXT NOT NULL,
+    address TEXT NOT NULL,
+    validated_at BIGINT NOT NULL,
+    added_at BIGINT NOT NULL
+);
+INSERT INTO user_threepids_synaxis (user_id, medium, address, validated_at, added_at)
+    SELECT user_id, medium, address, validated_at, added_at FROM user_threepids;
+DROP TABLE user_threepids;
+ALTER TABLE user_threepids_synaxis RENAME TO user_threepids;
+CREATE INDEX user_threepids_user_id ON user_threepids (user_id);
+CREATE INDEX user_threepids_medium_address ON user_threepids (medium, address);
+CREATE UNIQUE INDEX user_threepids_medium_address_user_id
+    ON user_threepids (medium, address, user_id);

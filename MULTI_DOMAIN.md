@@ -25,7 +25,8 @@ the homeserver for several Matrix server names at once, for example
 ## Constraints
 
 1. **Stay close to stock Synapse.** Same code structure, narrow edits, and no
-   changes to existing tables. Upstream merges must stay manageable.
+   changes to existing tables, with one exception: the unique constraint on
+   `user_threepids` (see Storage). Upstream merges must stay manageable.
 2. **Migration in and out stays possible.** A stock Synapse database works
    unchanged as a multi-domain database. The primary name keeps behaving
    exactly like stock `server_name`.
@@ -312,8 +313,8 @@ these rules so the call sites stay one-line changes.
 
 ### Storage
 
-There are no new tables and no changes to existing ones. The following need
-code changes:
+There are no new tables. The only change to an existing one is the unique
+constraint of `user_threepids` (below). The following need code changes:
 
 - **The same username may exist on each of our names** (decision 2,
   revised). Three stock tables still key some data by localpart alone:
@@ -324,6 +325,18 @@ code changes:
   the two accounts never share a row. No schema changes: these are plain
   text columns, and their unique constraints hold. Going back to stock
   Synapse retires the additional names first, which deletes those rows.
+- **The same email address or phone number may be used on each name.**
+  This is the one change to a stock table's schema: `user_threepids` was
+  unique on (medium, address) (`medium_address`); delta
+  `95/52_synaxis_user_threepids_per_name` makes it unique on (medium,
+  address, user_id) instead, and `user_add_threepid` keeps an address to
+  one account per name (moving it from the name's other account, as stock
+  does), or to one in all with `additional_server_names_shared_threepids`.
+  `get_user_id_by_threepid` takes the name to look on
+  (`server_name`, `fallback_to_other_names`); registration and adding an
+  address check the account's name, login and password reset the host's
+  (falling back to the only account with the address unless strict hosts
+  are on), email pushers the user's, reserved MAU addresses every name's.
 - **Login with a bare username** means the account on the server name of
   the host the client logs in through, if there is one; otherwise the only
   one of our names that has that username; otherwise the host's name. A
@@ -359,7 +372,12 @@ code changes:
   `additional_server_names` and restart.
 - **Out, keeping only the primary:** retire every additional name with
   `POST /_synapse/admin/v1/multi_domain/retire` (below), remove
-  `additional_server_names`, and install stock Synapse.
+  `additional_server_names`, restore stock Synapse's unique constraint on
+  addresses, and install stock Synapse. On PostgreSQL:
+  `ALTER TABLE user_threepids ADD CONSTRAINT medium_address UNIQUE (medium, address);`
+  then `DROP INDEX user_threepids_medium_address_user_id;` (it fails if an
+  address is still on several accounts; retiring removes the additional
+  names' addresses).
 
   1. `{"server_name": "<name>"}` is a dry run: the name's users, the rooms
      they are still in, and those still being removed from rooms.

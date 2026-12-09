@@ -185,11 +185,12 @@ class MonthlyActiveUsersWorkerStore(RegistrationWorkerStore):
         for tp in self.hs.config.server.mau_limits_reserved_threepids[
             : self.hs.config.server.max_mau_value
         ]:
-            user_id = await self.hs.get_datastores().main.get_user_id_by_threepid(
-                tp["medium"], canonicalise_email(tp["address"])
+            # Synaxis: the accounts of every name with the address
+            users.extend(
+                await self.hs.get_datastores().main.get_user_ids_by_threepid(
+                    tp["medium"], canonicalise_email(tp["address"])
+                )
             )
-            if user_id:
-                users.append(user_id)
 
         return users
 
@@ -317,9 +318,11 @@ class MonthlyActiveUsersWorkerStore(RegistrationWorkerStore):
         #    run this at startup?
 
         for tp in threepids:
-            user_id = self.get_user_id_by_threepid_txn(txn, tp["medium"], tp["address"])
-
-            if user_id:
+            # Synaxis: the accounts of every name with the address
+            user_ids = self.get_user_ids_by_threepid_txn(
+                txn, tp["medium"], tp["address"]
+            )
+            for user_id in user_ids:
                 is_support = self.is_support_user_txn(txn, user_id)
                 if not is_support:
                     # We do this manually here to avoid hitting https://github.com/matrix-org/synapse/issues/6791
@@ -329,7 +332,7 @@ class MonthlyActiveUsersWorkerStore(RegistrationWorkerStore):
                         keyvalues={"user_id": user_id},
                         values={"timestamp": int(self.clock.time_msec())},
                     )
-            else:
+            if not user_ids:
                 logger.warning("mau limit reserved threepid %s not found in db", tp)
 
     async def upsert_monthly_active_user(self, user_id: str) -> None:

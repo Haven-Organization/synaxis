@@ -1515,7 +1515,11 @@ class UserByThreePid(RestServlet):
     ) -> tuple[int, JsonDict]:
         await assert_requester_is_admin(self._auth, request)
 
-        user_id = await self._store.get_user_id_by_threepid(medium, address)
+        # Synaxis: several names' accounts may use the address; `server_name`
+        # picks one, else the primary's is preferred.
+        user_id = await self._store.get_user_id_by_threepid(
+            medium, address, server_name=parse_string(request, "server_name")
+        )
 
         if user_id is None:
             raise NotFoundError("User not found")
