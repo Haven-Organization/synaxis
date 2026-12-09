@@ -57,6 +57,8 @@ A Synaxis version has our own number first and the upstream release after a
    (reset `pkgrel` to 1). The package build fails if they disagree with the
    code.
 3. Write the release notes as `.synaxis/release-notes/<full version>.md`,
+   starting with a link to the release notes of the Synapse version it is
+   based on (`https://github.com/element-hq/synapse/releases/tag/v<version>`),
    commit, and push `main` (not the tag yet).
 4. Prove the build before tagging it. Build the package from that commit
    with its `check()` (the full test suite), then:
