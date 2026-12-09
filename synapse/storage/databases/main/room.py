@@ -1220,13 +1220,21 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
         def _get_media_mxcs_in_room_txn(
             txn: LoggingTransaction,
         ) -> tuple[list[str], list[str]]:
-            local_mxcs, remote_mxcs = self._get_media_mxcs_in_room_txn(txn, room_id)
+            # Synaxis: list local media under the name its URI used, the only
+            # name it is served under (MULTI_DOMAIN.md).
+            local_names: dict[str, str] = {}
+            local_mxcs, remote_mxcs = self._get_media_mxcs_in_room_txn(
+                txn, room_id, local_names
+            )
             local_media_mxcs = []
             remote_media_mxcs = []
 
             # Convert the IDs to MXC URIs
             for media_id in local_mxcs:
-                local_media_mxcs.append("mxc://%s/%s" % (self.hs.hostname, media_id))
+                local_media_mxcs.append(
+                    "mxc://%s/%s"
+                    % (local_names.get(media_id, self.hs.hostname), media_id)
+                )
             for hostname, media_id in remote_mxcs:
                 remote_media_mxcs.append("mxc://%s/%s" % (hostname, media_id))
 
@@ -1256,9 +1264,16 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
         )
 
     def _get_media_mxcs_in_room_txn(
-        self, txn: LoggingTransaction, room_id: str
+        self,
+        txn: LoggingTransaction,
+        room_id: str,
+        local_names: dict[str, str] | None = None,
     ) -> tuple[list[str], list[tuple[str, str]]]:
         """Retrieves all the local and remote media MXC URIs in a given room
+
+        Args:
+            local_names: Synaxis: if given, filled with the server name each
+                local media ID's URI used.
 
         Returns:
             The local and remote media as a lists of tuples where the key is
@@ -1300,6 +1315,8 @@ class RoomWorkerStore(CacheInvalidationWorkerStore):
                         media_id = matches.group(2)
                         if self.hs.is_mine_server_name(hostname):
                             local_media_mxcs.append(media_id)
+                            if local_names is not None:
+                                local_names[media_id] = hostname
                         else:
                             remote_media_mxcs.append((hostname, media_id))
 

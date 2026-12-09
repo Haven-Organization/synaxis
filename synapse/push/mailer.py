@@ -267,6 +267,7 @@ class Mailer:
                 "app": self._app_name(server_name),
             },
             {},
+            server_name=server_name,
         )
 
     async def send_add_threepid_mail(
