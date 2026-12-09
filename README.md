@@ -280,8 +280,10 @@ user's own name.
 
 - **With a single server name, nothing changes.** None of the multi-domain
   code paths run, and Synaxis behaves like the Synapse release it is based on.
-- **No schema changes.** Multi-domain support adds no tables and changes none.
-  An existing Synapse database becomes the primary name as it is: add
+- **One schema change.** Multi-domain support adds no tables. It changes one:
+  an email address or phone number is unique per account instead of across
+  the deployment, so each name's accounts can use the same one. An existing
+  Synapse database becomes the primary name as it is: add
   `additional_server_names` and restart.
 - **Going back to stock Synapse** keeps the primary name.
   `POST /_synapse/admin/v1/multi_domain/retire` deactivates an additional

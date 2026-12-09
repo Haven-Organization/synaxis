@@ -13,7 +13,9 @@ how those patches are tracked and how new upstream releases are merged.
   was merged (tag and commit). It is the reference point for everything below.
 
 Files that exist only in Synaxis: `README.md`, `SYNAXIS.md`, `.synaxis/`,
-`scripts-dev/synaxis-sync-upstream.sh`, `scripts-dev/synaxis-aur.sh`,
+`tests/synaxis/`, `scripts-dev/synaxis-sync-upstream.sh`,
+`scripts-dev/synaxis-check.sh`, `scripts-dev/synaxis_untested.py`,
+`scripts-dev/synaxis-aur.sh`,
 `packaging/`, `.github/workflows/synaxis-release.yml`,
 `.github/workflows/synaxis-aur-git.yml`,
 `.github/workflows/synaxis-aur-release.yml`, and a block at the end of `.gitignore`.
@@ -48,19 +50,21 @@ A Synaxis version has our own number first and the upstream release after a
 
 ## Releasing
 
-1. Bump `SYNAXIS_VERSION` (see "Versioning"), the version named in
+1. Run `scripts-dev/synaxis-check.sh -j8` and the full test suite; both must
+   pass (see "Tests for the Synaxis changes").
+2. Bump `SYNAXIS_VERSION` (see "Versioning"), the version named in
    `README.md`, and `_synaxisver` / `_synapsever` in `packaging/arch/PKGBUILD`
    (reset `pkgrel` to 1). The package build fails if they disagree with the
    code.
-2. Write the release notes as `.synaxis/release-notes/<full version>.md`.
-3. Commit, then tag and push: `git tag -a 'synaxis-v<full version>' -m 'Synaxis <version>, based on Synapse <version>'`
+3. Write the release notes as `.synaxis/release-notes/<full version>.md`.
+4. Commit, then tag and push: `git tag -a 'synaxis-v<full version>' -m 'Synaxis <version>, based on Synapse <version>'`
    and `git push origin main 'refs/tags/synaxis-v<full version>'`.
-4. The `Synaxis release` workflow builds the Arch package from the tag,
+5. The `Synaxis release` workflow builds the Arch package from the tag,
    creates a draft release with the notes, and attaches the package and
    `SHA256SUMS`. Review the draft on GitHub and publish it.
-5. Publishing the release starts the `Synaxis AUR release` workflow, which
+6. Publishing the release starts the `Synaxis AUR release` workflow, which
    pushes `synaxis` and `synaxis-bin` to the AUR. It takes the packaging from
-   `main` (so step 1 must be on `main`), and fills in `synaxis-bin`'s version,
+   `main` (so step 2 must be on `main`), and fills in `synaxis-bin`'s version,
    release pkgrel, Python version and checksum from the release's own files.
    To push them again for an existing release, run it by hand with the tag.
 
@@ -102,11 +106,53 @@ Current patches and the files they touch:
 | Reported name and version | `synapse/util/synaxis_version.py`, `synapse/federation/transport/server/federation.py` |
 | No startup state resync for rooms with no local users | `synapse/handlers/federation.py` (tested in `tests/handlers/test_federation.py`) |
 
-Tests for the first three are in `tests/media/test_base.py`,
-`tests/media/test_media_storage.py` and `tests/rest/client/test_media.py`;
-upload and download size overrides are tested in
-`tests/rest/admin/test_upload_size_override.py` and
-`tests/rest/admin/test_download_size_override.py`.
+Every patch is tested in `tests/synaxis/` (see "Tests for the Synaxis
+changes").
+
+## Tests for the Synaxis changes
+
+Every Synaxis change has tests, and they all live in `tests/synaxis/`, which
+upstream never touches, so a merge cannot drop or rewrite them:
+
+| Module | Covers |
+| --- | --- |
+| `test_multi_domain.py` | Several server names from one deployment, every separation switch |
+| `test_media_range.py` | HTTP Range requests for local media |
+| `test_remote_media.py` | Legacy media endpoints over federation, remote media fallback |
+| `test_upload_size_override.py` | Per-user upload size overrides |
+| `test_download_size_override.py` | Per-user download size overrides |
+| `test_version.py` | Reported name and version |
+| `test_partial_state_resync.py` | No startup state resync for rooms with no local users |
+
+The only Synaxis test changes outside that directory are to upstream tests
+whose behaviour Synaxis changed (`tests/media/test_media_storage.py`), and the
+test helpers in `tests/utils.py` and `tests/unittest.py`.
+
+Run them all with:
+
+```sh
+scripts-dev/synaxis-check.sh -j8
+```
+
+The script fails if a test fails or if one of the modules above is missing.
+Run it after every upstream merge and before every release.
+
+To find Synaxis code that no test runs:
+
+```sh
+scripts-dev/synaxis-check.sh --coverage
+```
+
+This runs the same tests under `coverage` (one process, so slower) and lists
+every line Synaxis adds or changes relative to `.synaxis/UPSTREAM_BASE` that
+no test executed. After a merge, a line in that list that was not there before
+means upstream moved or replaced the code around it: check that the Synaxis
+change still works there. A new Synaxis change should come with tests that
+keep it off the list. Set `PYTHON` to the venv's interpreter if `python` is
+not it.
+
+When adding a Synaxis change, add its tests to `tests/synaxis/` (a new
+module goes into `EXPECTED_MODULES` in the script and into the table above).
 
 ### Database changes
 
@@ -178,12 +224,27 @@ The file lists are written to `.git/synaxis-sync/` (`upstream-changes`,
 ### Before committing
 
 - Search the tree for leftover conflict markers.
-- Run the media tests:
+- Refresh the test venv, which also rebuilds the Rust module:
+  `uv pip install --python <venv>/bin/python -e '.[test]'`.
+- Check upstream's new code for things that assume one server name: outbound
+  federation requests made for a user (wrap them in `federation_origin()`),
+  signing with `hs.signing_key`, comparisons with `hs.hostname`, and new
+  config read from the primary only. A text merge cannot catch these:
 
   ```sh
-  python -m twisted.trial tests.media tests.rest.client.test_media \
-      tests.rest.admin.test_upload_size_override tests.rest.admin.test_download_size_override
+  git diff <base> <new-tag> -- synapse | grep '^+' | \
+      grep -n -E 'hostname|server_name|is_mine|signing_key|federation_client|send_direct_request'
   ```
+
+- Run the Synaxis tests, then the full suite:
+
+  ```sh
+  scripts-dev/synaxis-check.sh -j8
+  scripts-dev/synaxis-check.sh --coverage
+  python -m twisted.trial -j8 tests
+  ```
+
+  Compare the `--coverage` list with the one from before the merge.
 
 - Check whether `synapse/storage/schema/main/full_schemas/` gained a snapshot
   (see "Database changes").
