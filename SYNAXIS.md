@@ -56,9 +56,24 @@ A Synaxis version has our own number first and the upstream release after a
    `README.md`, and `_synaxisver` / `_synapsever` in `packaging/arch/PKGBUILD`
    (reset `pkgrel` to 1). The package build fails if they disagree with the
    code.
-3. Write the release notes as `.synaxis/release-notes/<full version>.md`.
-4. Commit, then tag and push: `git tag -a 'synaxis-v<full version>' -m 'Synaxis <version>, based on Synapse <version>'`
-   and `git push origin main 'refs/tags/synaxis-v<full version>'`.
+3. Write the release notes as `.synaxis/release-notes/<full version>.md`,
+   commit, and push `main` (not the tag yet).
+4. Prove the build before tagging it. Build the package from that commit
+   with its `check()` (the full test suite), then:
+   1. Install it on a test instance that serves at least two server names,
+      start it, and check that it starts with no errors in its logs.
+   2. In a private room with a user of each name, send messages both ways
+      and check that both users see them all, each event is stored once and
+      signed by its sender's name, and the multi-domain self-check passes.
+   3. Stop the test instance, install the same package in production, and
+      watch its health for longer than on the test instance.
+
+   Only when all of that is clean, tag and push the tag:
+
+   ```sh
+   git tag -a 'synaxis-v<full version>' -m 'Synaxis <version>, based on Synapse <version>'
+   git push origin 'refs/tags/synaxis-v<full version>'
+   ```
 5. The `Synaxis release` workflow builds the Arch package from the tag,
    creates a draft release with the notes, and attaches the package and
    `SHA256SUMS`. Review the draft on GitHub and publish it.
