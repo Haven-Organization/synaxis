@@ -2710,7 +2710,10 @@ class MultiDomainUrlPreviewTestCase(unittest.TestCase):
 
         from synapse.media.url_previewer import UrlPreviewer
 
-        previewer = SimpleNamespace(server_name=PRIMARY)
+        previewer = SimpleNamespace(
+            server_name=PRIMARY,
+            _is_mine_server_name=lambda name: name in (PRIMARY, SECOND),
+        )
         og = canonicaljson.encode_canonical_json(
             {"og:title": "t", "og:image": f"mxc://{PRIMARY}/abc"}
         )
@@ -2726,6 +2729,8 @@ class MultiDomainUrlPreviewTestCase(unittest.TestCase):
         self.assertEqual(for_user(PRIMARY)["og:image"], f"mxc://{PRIMARY}/abc")
         self.assertEqual(for_user(SECOND)["og:image"], f"mxc://{SECOND}/abc")
         self.assertEqual(for_user(SECOND)["og:title"], "t")
+        # Never a URI on a name that is not ours, whoever asks.
+        self.assertEqual(for_user("remote.example")["og:image"], f"mxc://{PRIMARY}/abc")
 
 
 class MultiDomainUserInfoTestCase(unittest.HomeserverTestCase):

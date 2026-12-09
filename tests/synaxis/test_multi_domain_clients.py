@@ -1434,6 +1434,7 @@ class MediaTestCase(_MultiDomainCase):
         # all `preview` uses.
         previewer: Any = SimpleNamespace(
             server_name=PRIMARY,
+            _is_mine_server_name=lambda name: name in (PRIMARY, SECOND),
             _cache={},
             _do_preview=AsyncMock(side_effect=do_preview),
         )

@@ -199,6 +199,7 @@ class UrlPreviewer:
         self.filepaths = media_repo.filepaths
         self.max_spider_size = hs.config.media.max_spider_size
         self.server_name = hs.hostname
+        self._is_mine_server_name = hs.is_mine_server_name
         self.store = hs.get_datastores().main
         self.client = SimpleHttpClient(
             hs,
@@ -268,7 +269,9 @@ class UrlPreviewer:
         primary's name in the mxc URI of their image. Give each user the URI on
         their own name instead (any of our names serves the same local media),
         so that previews do not show another of our names."""
-        if user.domain == self.server_name:
+        if user.domain == self.server_name or not self._is_mine_server_name(
+            user.domain
+        ):
             return og
         prefix = f"mxc://{self.server_name}/"
         if prefix.encode() not in og:
