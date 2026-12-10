@@ -795,6 +795,10 @@ class AccountsTestCase(_MultiDomainCase):
         registration["synaxis_server_name"] = "remote.example"
         with open(as_path, "w") as f:
             yaml.safe_dump(registration, f)
+        # A name of its own: the homeserver that fails to start and this test's
+        # homeserver would otherwise both remove the same metric labels at
+        # cleanup, which older prometheus_client versions refuse.
+        config["server_name"] = "refused.test"
         with self.assertRaises(ConfigError):
             self.setup_test_homeserver(config=config)
 

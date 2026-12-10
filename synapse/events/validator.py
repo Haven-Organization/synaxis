@@ -19,6 +19,7 @@
 #
 #
 import collections.abc
+import ipaddress
 from http import HTTPStatus
 from typing import cast
 
@@ -51,6 +52,15 @@ from synapse.types import (
     get_domain_from_id,
 )
 from synapse.util.stringutils import parse_server_name
+
+
+def _is_ipv4_literal(host: str) -> bool:
+    """Synaxis: whether a host is an IPv4 address."""
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
 
 
 class EventValidator:
@@ -109,9 +119,14 @@ class EventValidator:
         elif event.type == EventTypes.ServerACL:
             server_acl_evaluator = server_acl_evaluator_from_event(event)
             # Synaxis: an ACL may not deny the server name of its own sender. Other
-            # names of ours may be denied, like any other server.
+            # names of ours may be denied, like any other server. The host is
+            # checked, as federation checks it; an IPv4 host keeps its port, as
+            # in stock Synapse's check of its own name, so that
+            # `allow_ip_literals: false` does not deny a server named by IP.
+            sender_name = get_domain_from_id(event.sender)
+            host = parse_server_name(sender_name)[0]
             if not server_acl_evaluator.server_matches_acl_event(
-                parse_server_name(get_domain_from_id(event.sender))[0]
+                sender_name if _is_ipv4_literal(host) else host
             ):
                 raise SynapseError(
                     400, "Can't create an ACL event that denies the local server"

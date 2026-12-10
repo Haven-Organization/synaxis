@@ -9,6 +9,9 @@
 ## Server ##
 public_baseurl: http://127.0.0.1:8008/
 report_stats: False
+# Synaxis: report the Synapse version (with its git details) on the federation
+# version endpoint, which the in-repo TestSynapseVersion compares with the checkout
+additional_server_names_report_as_synapse: true
 trusted_key_servers: []
 enable_registration: true
 enable_registration_without_verification: true

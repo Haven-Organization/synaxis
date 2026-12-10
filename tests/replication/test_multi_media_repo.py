@@ -99,6 +99,45 @@ class MediaRepoShardTestCase(BaseMultiWorkerStreamTestCase):
         )
         self.pump()
 
+        http_server = self._connect_to_target()
+        self.assertEqual(len(http_server.requests), 1)
+        request = http_server.requests[0]
+
+        # Synaxis: the legacy endpoints fetch remote media over the federation
+        # endpoint first. Answer as a server without it would, so the fetch falls
+        # back to the legacy media path this test covers.
+        self.assertEqual(request.method, b"GET")
+        self.assertEqual(
+            request.path,
+            f"/_matrix/federation/v1/media/download/{media_id}".encode(),
+        )
+        request.setResponseCode(404)
+        request.responseHeaders.setRawHeaders(b"Content-Type", [b"application/json"])
+        request.write(b'{"errcode": "M_UNRECOGNIZED"}')
+        request.finish()
+        self.pump()
+        self.reactor.pump((0.1,))
+
+        # The retry may reuse the connection or open a new one.
+        if len(http_server.requests) == 1:
+            http_server = self._connect_to_target()
+            self.assertEqual(len(http_server.requests), 1)
+        request = http_server.requests[-1]
+
+        self.assertEqual(request.method, b"GET")
+        self.assertEqual(
+            request.path,
+            f"/_matrix/media/v3/download/{target}/{media_id}".encode(),
+        )
+        self.assertEqual(
+            request.requestHeaders.getRawHeaders(b"host"), [target.encode("utf-8")]
+        )
+
+        return channel, request
+
+    def _connect_to_target(self) -> HTTPChannel:
+        """Connect the homeserver's latest outbound connection to a test server,
+        and return that server once it has received a request."""
         clients = self.reactor.tcpClients
         self.assertGreaterEqual(len(clients), 1)
         (host, port, client_factory, _timeout, _bindAddress) = clients.pop()
@@ -134,20 +173,7 @@ class MediaRepoShardTestCase(BaseMultiWorkerStreamTestCase):
 
         # give the reactor a pump to get the TLS juices flowing.
         self.reactor.pump((0.1,))
-
-        self.assertEqual(len(http_server.requests), 1)
-        request = http_server.requests[0]
-
-        self.assertEqual(request.method, b"GET")
-        self.assertEqual(
-            request.path,
-            f"/_matrix/media/v3/download/{target}/{media_id}".encode(),
-        )
-        self.assertEqual(
-            request.requestHeaders.getRawHeaders(b"host"), [target.encode("utf-8")]
-        )
-
-        return channel, request
+        return http_server
 
     @override_config({"enable_authenticated_media": False})
     def test_basic(self) -> None:

@@ -2027,6 +2027,59 @@ class MultiDomainPortInNameAclTestCase(unittest.HomeserverTestCase):
         )
         self.assertEqual(channel.code, 403, channel.json_body)
 
+    def test_acl_may_not_deny_host_of_senders_name_with_port(self) -> None:
+        """Denying the host of the sender's own name is refused, port or not."""
+        bob = self.get_success(
+            self.hs.get_registration_handler().register_user(
+                localpart="bob",
+                password_hash=self.get_success(self.hs.get_auth_handler().hash("pass")),
+                server_name="second.example:8448",
+            )
+        )
+        bob_tok = self.login(bob, "pass")
+        room_id = self.helper.create_room_as(bob, tok=bob_tok)
+        channel = self.make_request(
+            "PUT",
+            f"/_matrix/client/v3/rooms/{room_id}/state/m.room.server_acl",
+            {"allow": ["*"], "deny": ["second.example"]},
+            access_token=bob_tok,
+        )
+        self.assertEqual(channel.code, 400, channel.json_body)
+
+
+class IpLiteralServerNameAclTestCase(unittest.HomeserverTestCase):
+    """A server named by an IP address and port may set an ACL that refuses IP
+    literals, as in stock Synapse (sytest runs as 127.0.0.1:8800)."""
+
+    servlets = [
+        admin.register_servlets,
+        login.register_servlets,
+        room.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        config["server_name"] = "127.0.0.1:8800"
+        config.pop("additional_server_names", None)
+        return config
+
+    def test_acl_without_ip_literals_allowed(self) -> None:
+        alice = self.register_user("alice", "pass")
+        alice_tok = self.login("alice", "pass")
+        room_id = self.helper.create_room_as(alice, tok=alice_tok)
+        self.helper.send_state(
+            room_id,
+            "m.room.server_acl",
+            {"allow": ["*"], "deny": ["evil.example"], "allow_ip_literals": False},
+            tok=alice_tok,
+        )
+        self.helper.send_state(
+            room_id,
+            "m.room.server_acl",
+            {"allow": ["*"], "deny": ["127.0.0.1"], "allow_ip_literals": True},
+            tok=alice_tok,
+        )
+
 
 class MultiDomainRetireTestCase(unittest.HomeserverTestCase):
     """Phase 4: taking an additional server name out of use."""
