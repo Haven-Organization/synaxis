@@ -41,6 +41,7 @@ from collections import defaultdict
 from typing import Any, Iterator
 
 import git
+
 from packaging import version
 
 # The schema version has moved around over the years.

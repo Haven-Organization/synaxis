@@ -1400,7 +1400,7 @@ class MediaTestCase(_MultiDomainCase):
             return len(content), {}, url, 200
 
         media_repo = self.hs.get_media_repository()
-        media_repo.fallback_http_client.get_file = get_file  # type: ignore[method-assign]
+        media_repo.fallback_http_client.get_file = get_file  # type: ignore[method-assign,assignment]
         channel = self.make_request(
             "GET",
             "/_matrix/client/v1/media/download/remote.example/four",
@@ -1432,10 +1432,10 @@ class MediaTestCase(_MultiDomainCase):
         # A real previewer (building one needs none of the optional preview
         # dependencies), with only the fetching of pages replaced.
         media = self.hs.config.media
-        media.url_preview_ip_range_allowlist = None  # type: ignore[attr-defined]
-        media.url_preview_ip_range_blocklist = None  # type: ignore[attr-defined]
-        media.url_preview_url_blocklist = []  # type: ignore[attr-defined]
-        media.url_preview_accept_language = ["en"]  # type: ignore[attr-defined]
+        media.url_preview_ip_range_allowlist = None  # type: ignore[assignment]
+        media.url_preview_ip_range_blocklist = None  # type: ignore[assignment]
+        media.url_preview_url_blocklist = []
+        media.url_preview_accept_language = ["en"]
         media_repo = self.hs.get_media_repository()
         previewer = UrlPreviewer(self.hs, media_repo, media_repo.media_storage)
         previewer._do_preview = AsyncMock(side_effect=do_preview)  # type: ignore[method-assign]
@@ -1447,4 +1447,4 @@ class MediaTestCase(_MultiDomainCase):
             result = self.get_success(previewer.preview(url, user, 0))
             self.assertEqual(json.loads(result).get("og:image"), image)
         # Each built once, for everyone
-        self.assertEqual(previewer._do_preview.call_count, 2)  # type: ignore[attr-defined]
+        self.assertEqual(previewer._do_preview.call_count, 2)

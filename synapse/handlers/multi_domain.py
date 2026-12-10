@@ -57,6 +57,16 @@ UNKNOWN_HOST_WARN_INTERVAL_MS = 10 * 60 * 1000
 F = TypeVar("F", bound=Callable[..., Awaitable[Any]])
 
 
+def _keep_signature(wrapper: Callable[..., Any], signature: inspect.Signature) -> None:
+    """Give a `*args, **kwargs` wrapper the wrapped method's signature.
+
+    `functools.wraps` sets `__wrapped__`, but `inspect.getfullargspec` does not
+    follow it, so decorators stacked on top that read the arguments (e.g.
+    `@tag_args`) would see only `self` and fail on the real arguments.
+    """
+    wrapper.__signature__ = signature  # type: ignore[attr-defined]
+
+
 def as_local_name_in_room(
     func: F | None = None,
     *,
@@ -91,6 +101,7 @@ def as_local_name_in_room(
             with federation_origin(origin):
                 return await func(self, *args, **kwargs)
 
+        _keep_signature(wrapper, signature)
         return cast(F, wrapper)
 
     return decorator(func) if func is not None else decorator
@@ -121,6 +132,7 @@ def as_server_name_of(
             with federation_origin(origin if hs.is_mine_server_name(origin) else None):
                 return await func(self, *args, **kwargs)
 
+        _keep_signature(wrapper, signature)
         return cast(F, wrapper)
 
     return decorator
@@ -157,6 +169,7 @@ def as_local_name_sharing_room_with(
             with federation_origin(origin):
                 return await func(self, *args, **kwargs)
 
+        _keep_signature(wrapper, signature)
         return cast(F, wrapper)
 
     return decorator

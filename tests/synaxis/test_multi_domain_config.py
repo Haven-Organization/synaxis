@@ -572,12 +572,12 @@ class MultiDomainHandlerTestCase(unittest.HomeserverTestCase):
         """A room whose ACL denies the only joined name keeps the default
         origin; one that allows it gets that name."""
         joined = {SECOND}
-        self.store.is_host_joined = AsyncMock(  # type: ignore[method-assign]
+        self.store.is_host_joined = AsyncMock(
             side_effect=lambda room_id, name: name in joined
         )
         acl = Mock()
         state = self.hs.get_storage_controllers().state
-        state.get_server_acl_for_room = AsyncMock(return_value=acl)  # type: ignore[method-assign]
+        state.get_server_acl_for_room = AsyncMock(return_value=acl)
 
         acl.server_matches_acl_event = lambda host: True
         self.assertEqual(
@@ -591,11 +591,9 @@ class MultiDomainHandlerTestCase(unittest.HomeserverTestCase):
     def test_user_sharing_room_with_primary(self) -> None:
         """For a user sharing a room with the primary the default origin is
         kept, even if another name shares a room too; otherwise that name."""
-        self.store.get_rooms_for_user = AsyncMock(  # type: ignore[method-assign]
-            return_value=frozenset({"!r:test"})
-        )
+        self.store.get_rooms_for_user = AsyncMock(return_value=frozenset({"!r:test"}))
         joined = {PRIMARY, SECOND}
-        self.store.is_host_joined = AsyncMock(  # type: ignore[method-assign]
+        self.store.is_host_joined = AsyncMock(
             side_effect=lambda room_id, name: name in joined
         )
         self.assertIsNone(
@@ -633,8 +631,8 @@ class SingleDomainHandlerTestCase(unittest.HomeserverTestCase):
         """Without additional names the handler does not query the store."""
         handler = self.hs.get_multi_domain_handler()
         store = self.hs.get_datastores().main
-        store.is_host_joined = AsyncMock(return_value=True)  # type: ignore[method-assign]
-        store.get_rooms_for_user = AsyncMock(return_value=frozenset())  # type: ignore[method-assign]
+        store.is_host_joined = AsyncMock(return_value=True)
+        store.get_rooms_for_user = AsyncMock(return_value=frozenset())
         self.assertIsNone(self.get_success(handler.server_name_for_room("!r:test")))
         self.assertIsNone(
             self.get_success(handler.server_name_for_user(f"@kim:{REMOTE}"))

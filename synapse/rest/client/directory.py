@@ -61,7 +61,9 @@ class ClientDirectoryServer(RestServlet):
         self.directory_handler = hs.get_directory_handler()
         self.auth = hs.get_auth()
 
-    async def on_GET(self, request: Request, room_alias: str) -> tuple[int, JsonDict]:
+    async def on_GET(
+        self, request: SynapseRequest, room_alias: str
+    ) -> tuple[int, JsonDict]:
         if not RoomAlias.is_valid(room_alias):
             raise SynapseError(400, "Room alias invalid", errcode=Codes.INVALID_PARAM)
         room_alias_obj = RoomAlias.from_string(room_alias)

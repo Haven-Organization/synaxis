@@ -718,7 +718,7 @@ class MultiDomainRoomsTestCase(_SecondUserMixin, unittest.HomeserverTestCase):
             raise SynapseError(400, "stop here")
 
         fed_client.make_query = make_query  # type: ignore[method-assign]
-        fed_client.get_room_hierarchy = get_room_hierarchy  # type: ignore[method-assign,assignment]
+        fed_client.get_room_hierarchy = get_room_hierarchy
         fed_client.make_membership_event = make_membership_event  # type: ignore[method-assign,assignment]
 
         alias = urllib.parse.quote(f"#x:{REMOTE}")

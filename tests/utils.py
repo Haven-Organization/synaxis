@@ -127,6 +127,12 @@ def setupdb() -> None:
         atexit.register(_cleanup)
 
 
+# Synaxis: see `default_config`.
+SYNAXIS_TEST_ADDITIONAL_NAME = (
+    "second.test" if os.environ.get("SYNAXIS_TEST_ADDITIONAL_NAME") else None
+)
+
+
 @overload
 def default_config(
     *, server_name: str, parse: Literal[False] = ...
@@ -135,12 +141,6 @@ def default_config(
 
 @overload
 def default_config(*, server_name: str, parse: Literal[True]) -> HomeServerConfig: ...
-
-
-# Synaxis: see `default_config`.
-SYNAXIS_TEST_ADDITIONAL_NAME = (
-    "second.test" if os.environ.get("SYNAXIS_TEST_ADDITIONAL_NAME") else None
-)
 
 
 def default_config(

@@ -44,6 +44,7 @@ from click.exceptions import ClickException
 from git import GitCommandError, Repo
 from github import BadCredentialsException, Github
 from markdown_it import MarkdownIt
+
 from packaging import version
 
 

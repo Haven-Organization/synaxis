@@ -46,6 +46,7 @@ class UsernameAvailableTestCase(unittest.HomeserverTestCase):
             guest_access_token: str | None = None,
             assigned_user_id: str | None = None,
             inhibit_user_in_use_error: bool = False,
+            server_name: str | None = None,
         ) -> None:
             if localpart == "allowed":
                 return

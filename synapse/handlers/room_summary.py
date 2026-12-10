@@ -443,7 +443,7 @@ class RoomSummaryHandler:
         """
         hostnames = self._hostnames
         if destination is not None and len(self._hostnames) > 1:
-            hostnames = [destination]
+            hostnames = frozenset([destination])
             if not await self._store.is_host_joined(requested_room_id, destination):
                 raise SynapseError(404, "Unknown room: %s" % (requested_room_id,))
 

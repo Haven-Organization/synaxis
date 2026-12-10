@@ -2145,7 +2145,7 @@ class MultiDomainRegistrationOptionsTestCase(unittest.HomeserverTestCase):
         )
 
     def _request(
-        self, method: str, path: str, host: str, body: object = None
+        self, method: str, path: str, host: str, body: JsonDict | None = None
     ) -> FakeChannel:
         return self.make_request(
             method,
@@ -2666,9 +2666,11 @@ class MultiDomainDeviceListStreamTestCase(unittest.HomeserverTestCase):
         for name, user_id in users.items():
             for device_id in ("D1", "D2"):
                 self.get_success(store.store_device(user_id, device_id, None))
-                raw[name] = self.get_success(
+                stream_id = self.get_success(
                     store.add_device_change_to_streams(user_id, [device_id], ["!r:x"])
                 )
+                assert stream_id is not None
+                raw[name] = stream_id
                 self.get_success(
                     store.add_device_list_outbound_pokes(
                         user_id=user_id,
@@ -3264,7 +3266,9 @@ class MultiDomainBridgesTestCase(unittest.HomeserverTestCase):
         handler = self.hs.get_application_service_handler()
         handler.store.get_app_services = Mock(return_value=services)  # type: ignore[method-assign]
 
-        async def get_3pe_protocol(service: Mock, protocol: str) -> JsonDict:
+        async def get_3pe_protocol(
+            service: ApplicationService, protocol: str
+        ) -> JsonDict | None:
             return {"instances": []}
 
         handler.appservice_api.get_3pe_protocol = get_3pe_protocol  # type: ignore[method-assign]
@@ -3441,7 +3445,7 @@ class MultiDomainThreepidsTestCase(unittest.HomeserverTestCase):
         self.assertEqual(self._login(PRIMARY), self.users["alice"])
 
     def _register_token(self, host: str) -> FakeChannel:
-        self.hs.get_send_email_handler()._sendmail = AsyncMock()  # type: ignore[method-assign]
+        self.hs.get_send_email_handler()._sendmail = AsyncMock()
         return self.make_request(
             "POST",
             "/_matrix/client/v3/register/email/requestToken",
