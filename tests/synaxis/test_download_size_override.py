@@ -139,3 +139,41 @@ class DownloadSizeOverrideTestCase(unittest.HomeserverTestCase):
                 access_token=self.admin_tok,
             )
             self.assertEqual(channel.code, code, channel.json_body)
+
+
+class SizeOverridesWithoutMediaRepoTestCase(unittest.HomeserverTestCase):
+    """A main process that leaves media to a worker (`enable_media_repo: false`)
+    starts, and its admin API manages both per-user size overrides."""
+
+    servlets = [
+        synapse.rest.admin.register_servlets,
+        login.register_servlets,
+    ]
+
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        config["enable_media_repo"] = False
+        config["max_upload_size"] = "1K"
+        return config
+
+    def test_overrides_managed_without_media_repo(self) -> None:
+        self.assertFalse(self.hs.config.media.can_load_media_repo)
+        self.assertEqual(self.hs.config.media.max_download_size_override_limit, 1024)
+        self.register_user("admin", "pass", admin=True)
+        admin_tok = self.login("admin", "pass")
+        user_id = self.register_user("user", "pass")
+        for kind in ("upload", "download"):
+            channel = self.make_request(
+                "POST",
+                f"/_synapse/admin/v1/users/{user_id}/override_{kind}_size",
+                {f"max_{kind}_size": 500},
+                access_token=admin_tok,
+            )
+            self.assertEqual(channel.code, 200, (kind, channel.json_body))
+            channel = self.make_request(
+                "POST",
+                f"/_synapse/admin/v1/users/{user_id}/override_{kind}_size",
+                {f"max_{kind}_size": 2048},
+                access_token=admin_tok,
+            )
+            self.assertEqual(channel.code, 400, (kind, channel.json_body))

@@ -179,6 +179,20 @@ class ContentRepositoryConfig(Config):
             (td for td in (self.root.server.custom_template_directory,) if td),
         )[0]
 
+        # Synaxis: read on every process, as the per-user size override stores
+        # and admin APIs (on the main process too) use them, also where the
+        # media repo is not loaded.
+        self.max_upload_size = self.parse_size(config.get("max_upload_size", "50M"))
+        # Synaxis: the largest per-user upload size the admin API will accept.
+        self.max_upload_size_override_limit = self.parse_size(
+            config.get("max_upload_size_override_limit", self.max_upload_size)
+        )
+        # Synaxis: the largest per-user remote media download size the admin API
+        # will accept. Remote fetches are otherwise capped at `max_upload_size`.
+        self.max_download_size_override_limit = self.parse_size(
+            config.get("max_download_size_override_limit", self.max_upload_size)
+        )
+
         # Only enable the media repo if either the media repo is enabled or the
         # current worker app is the media repo.
         if (
@@ -196,16 +210,6 @@ class ContentRepositoryConfig(Config):
             "media_instance_running_background_jobs",
         )
 
-        self.max_upload_size = self.parse_size(config.get("max_upload_size", "50M"))
-        # Synaxis: the largest per-user upload size the admin API will accept.
-        self.max_upload_size_override_limit = self.parse_size(
-            config.get("max_upload_size_override_limit", self.max_upload_size)
-        )
-        # Synaxis: the largest per-user remote media download size the admin API
-        # will accept. Remote fetches are otherwise capped at `max_upload_size`.
-        self.max_download_size_override_limit = self.parse_size(
-            config.get("max_download_size_override_limit", self.max_upload_size)
-        )
         self.max_image_pixels = self.parse_size(config.get("max_image_pixels", "32M"))
         self.max_spider_size = self.parse_size(config.get("max_spider_size", "10M"))
 

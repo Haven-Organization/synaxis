@@ -101,7 +101,7 @@ class MediaRepoShardTestCase(BaseMultiWorkerStreamTestCase):
 
         http_server = self._connect_to_target()
         self.assertEqual(len(http_server.requests), 1)
-        request = http_server.requests[0]
+        request = federation_request = http_server.requests[0]
 
         # Synaxis: the legacy endpoints fetch remote media over the federation
         # endpoint first. Answer as a server without it would, so the fetch falls
@@ -118,11 +118,12 @@ class MediaRepoShardTestCase(BaseMultiWorkerStreamTestCase):
         self.pump()
         self.reactor.pump((0.1,))
 
-        # The retry may reuse the connection or open a new one.
-        if len(http_server.requests) == 1:
+        # The retry may reuse the connection (finished requests leave
+        # `requests`) or open a new one.
+        if not http_server.requests or http_server.requests[-1] is federation_request:
             http_server = self._connect_to_target()
-            self.assertEqual(len(http_server.requests), 1)
-        request = http_server.requests[-1]
+        self.assertEqual(len(http_server.requests), 1)
+        request = http_server.requests[0]
 
         self.assertEqual(request.method, b"GET")
         self.assertEqual(

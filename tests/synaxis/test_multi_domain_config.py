@@ -389,6 +389,10 @@ class AppserviceStoreServerNameTestCase(unittest.HomeserverTestCase):
         registration_path = self.mktemp()
         _write_registration(registration_path, synaxis_server_name=REMOTE)
         config["app_service_config_files"] = [registration_path]
+        # A name of its own: the homeserver that fails to start and this test's
+        # homeserver would otherwise both remove the same metric labels at
+        # cleanup, which older prometheus_client versions refuse.
+        config["server_name"] = "refused.test"
         with self.assertRaises(ConfigError) as cm:
             self.setup_test_homeserver(config=config)
         self.assertIn("is not one of this homeserver's names", cm.exception.msg)
