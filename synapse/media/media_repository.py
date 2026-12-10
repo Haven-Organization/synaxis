@@ -518,7 +518,7 @@ class MediaRepository:
                 federation request). Media uploaded by a user of another of our
                 names is unknown there, as on a server of its own. URL preview
                 media (shared by all names) and media without a recorded
-                uploader are served under any name.
+                uploader (or a malformed one) are served under any name.
 
         Returns:
             Either the info dictionary for the given local media ID or
@@ -542,6 +542,7 @@ class MediaRepository:
             if (
                 server_name is not None
                 and media_info.user_id
+                and UserID.is_valid(media_info.user_id)
                 and not media_info.url_cache
                 and len(self.hs.hostnames) > 1
                 and not self.hs.config.multi_domain.shared_media

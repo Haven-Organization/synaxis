@@ -627,6 +627,12 @@ class MultiDomainHandlerTestCase(unittest.HomeserverTestCase):
 class SingleDomainHandlerTestCase(unittest.HomeserverTestCase):
     """With one name the handler never picks another origin."""
 
+    def default_config(self) -> JsonDict:
+        # One name, also when the suite runs with SYNAXIS_TEST_ADDITIONAL_NAME
+        config = super().default_config()
+        config.pop("additional_server_names", None)
+        return config
+
     def test_no_lookups_with_one_name(self) -> None:
         """Without additional names the handler does not query the store."""
         handler = self.hs.get_multi_domain_handler()

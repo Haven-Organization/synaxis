@@ -636,6 +636,12 @@ class MultiDomainSelfCheckTestCase(unittest.HomeserverTestCase):
 
 
 class SingleDomainIsQuietTestCase(unittest.HomeserverTestCase):
+    def default_config(self) -> JsonDict:
+        # One name, also when the suite runs with SYNAXIS_TEST_ADDITIONAL_NAME
+        config = super().default_config()
+        config.pop("additional_server_names", None)
+        return config
+
     def test_no_warnings_without_additional_names(self) -> None:
         handler = self.hs.get_multi_domain_handler()
         self.assertFalse(handler.enabled)
@@ -1282,6 +1288,12 @@ class MultiDomainInboundCopiesTestCase(unittest.HomeserverTestCase):
 
 
 class SingleDomainInboundIsStockTestCase(unittest.HomeserverTestCase):
+    def default_config(self) -> JsonDict:
+        # One name, also when the suite runs with SYNAXIS_TEST_ADDITIONAL_NAME
+        config = super().default_config()
+        config.pop("additional_server_names", None)
+        return config
+
     def test_no_deduplication_without_additional_names(self) -> None:
         fed_server = self.hs.get_federation_server()
         self.assertFalse(fed_server._dedupe_copies)
@@ -2402,6 +2414,7 @@ class MultiDomainEmailTestCase(unittest.HomeserverTestCase):
     def test_single_name_is_stock(self) -> None:
         """Without overrides nothing changes: the top-level section is used."""
         config_dict = default_config(server_name=PRIMARY)
+        config_dict.pop("additional_server_names", None)
         config = HomeServerConfig()
         config.parse_config_dict(config_dict, "", "")
         self.assertEqual(config.multi_domain.email_overrides, {})
