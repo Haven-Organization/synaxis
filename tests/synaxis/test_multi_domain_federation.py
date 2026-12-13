@@ -771,6 +771,59 @@ class MultiDomainRoomsTestCase(_SecondUserMixin, unittest.HomeserverTestCase):
         self.assertEqual(jwt, "token")
         self.assertEqual(origins, [SECOND])
 
+    def test_missing_events_fetched_as_name_in_room(self) -> None:
+        """Events fetched one by one for a room (e.g. the missing prev_event
+        while resyncing the state of a partial-state room after a join, which
+        runs in the background with no origin set) are asked for as a name in
+        the room. Other servers refuse /event to a server not in the room."""
+        room_id = self._bob_room()
+        fed_client = self.hs.get_federation_client()
+        origins: list[str | None] = []
+
+        async def get_pdu(*args: object, **kwargs: object) -> None:
+            origins.append(current_federation_origin())
+            return None
+
+        fed_client.get_pdu = get_pdu  # type: ignore[method-assign]
+        self.get_success(
+            self.hs.get_federation_event_handler()._get_events_and_persist(
+                destination=REMOTE, room_id=room_id, event_ids=["$missing"]
+            )
+        )
+        self.assertEqual(origins, [SECOND])
+
+    def test_partial_state_resync_as_name_in_room(self) -> None:
+        """The background resync of a partial-state room (started after a
+        join, or on startup) runs as a name in the room, not the primary."""
+        room_id = self._bob_room()
+        handler = self.hs.get_federation_handler()
+        origins: list[str | None] = []
+
+        async def update_current_state(*args: object, **kwargs: object) -> None:
+            origins.append(current_federation_origin())
+
+        with (
+            patch.object(
+                handler.store,
+                "get_partial_state_events_batch",
+                AsyncMock(return_value=[]),
+            ),
+            patch.object(
+                handler.store, "clear_partial_state_room", AsyncMock(return_value=1)
+            ),
+            patch.object(
+                handler.state_handler, "update_current_state", update_current_state
+            ),
+            patch.object(
+                handler._device_handler, "handle_room_un_partial_stated", AsyncMock()
+            ),
+            patch.object(handler._notifier, "on_un_partial_stated_room", AsyncMock()),
+        ):
+            self.get_success(
+                handler._sync_partial_state_room(REMOTE, frozenset(), room_id)
+            )
+        self.assertEqual(origins, [SECOND])
+
     def test_filter_events_for_all_our_names(self) -> None:
         """Filtering events for the set of all our names shows what any one of
         them may see; each name is judged by its own users' memberships."""

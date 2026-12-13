@@ -2488,6 +2488,9 @@ class FederationHandler:
             func=_sync_partial_state_room_wrapper,
         )
 
+    # Synaxis: runs in the background, so no origin is set; resync as a name in
+    # the room, as other servers answer only servers in it (MULTI_DOMAIN.md)
+    @as_local_name_in_room
     async def _sync_partial_state_room(
         self,
         initial_destination: str | None,

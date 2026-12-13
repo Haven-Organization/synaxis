@@ -1752,6 +1752,7 @@ class FederationEventHandler:
 
     @trace
     @tag_args
+    @as_local_name_in_room
     async def _get_events_and_persist(
         self, destination: str, room_id: str, event_ids: StrCollection
     ) -> None:
