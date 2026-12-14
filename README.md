@@ -446,6 +446,13 @@ at the join's parents then came back empty, unless the other parent happened to
 be cached, so a federation sender worker could send the join to no server at
 all. Synaxis looks up the state of the other parents on their own.
 
+### Read receipts are not lost while a room's state is fetched
+
+Clients that do not lazy-load members do not see a room joined with part of its
+state until the rest has been fetched, but stock Synapse moves their sync past
+read receipts sent in it meanwhile, so those never reach them. Synaxis sends all
+of a room's read receipts with the sync in which the room first appears.
+
 ## Installing
 
 ### Arch Linux

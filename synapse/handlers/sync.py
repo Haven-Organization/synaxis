@@ -910,6 +910,29 @@ class SyncHandler:
             )
             now_token = now_token.copy_and_replace(StreamKeyType.RECEIPT, receipt_key)
 
+            # Synaxis: eager syncs leave out partial-state rooms but still move the
+            # receipt token past their receipts, so receipts that arrived during the
+            # state resync were lost. Give rooms that have just become fully stated
+            # all their receipts, as an initial sync would.
+            unpartial_room_ids = (
+                sync_result_builder.forced_newly_joined_room_ids & room_ids
+            )
+            if since_token and unpartial_room_ids:
+                receipts = [
+                    event
+                    for event in receipts
+                    if event["room_id"] not in unpartial_room_ids
+                ]
+                unpartial_receipts, _ = await receipt_source.get_new_events(
+                    user=sync_config.user,
+                    from_key=MultiWriterStreamToken(stream=0),
+                    to_key=receipt_key,
+                    limit=sync_config.filter_collection.ephemeral_limit(),
+                    room_ids=unpartial_room_ids,
+                    is_guest=sync_config.is_guest,
+                )
+                receipts = [*receipts, *unpartial_receipts]
+
             for event in receipts:
                 room_id = event["room_id"]
                 ephemeral_by_room.setdefault(room_id, []).append(event)
