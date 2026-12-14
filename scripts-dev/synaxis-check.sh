@@ -37,6 +37,7 @@ EXPECTED_MODULES=(
     test_multi_domain_federation
     test_partial_state_resync
     test_remote_media
+    test_state_group_lookup
     test_upload_size_override
     test_version
 )

@@ -545,7 +545,21 @@ class StateStorageController:
         if await_full_state:
             await self._partial_state_events_tracker.await_full_state(event_ids)
 
-        return await self.stores.main._get_state_group_for_events(event_ids)
+        state_groups = await self.stores.main._get_state_group_for_events(event_ids)
+        if len(event_ids) > 1 and len(state_groups) < len(event_ids):
+            # Synaxis: one event without a state group (e.g. an out-of-band invite,
+            # which `EventBuilder` adds to a local join's prev_events) makes the
+            # batched lookup above return nothing for the events not yet cached.
+            # The federation sender then saw no hosts at the join's prev_events and
+            # sent the join nowhere. Look the missing ones up one by one, so that
+            # only the events without a state group are left out.
+            state_groups = dict(state_groups)
+            for event_id in event_ids:
+                if event_id not in state_groups:
+                    state_groups.update(
+                        await self.stores.main._get_state_group_for_events([event_id])
+                    )
+        return state_groups
 
     async def store_state_group(
         self,

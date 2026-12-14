@@ -437,6 +437,15 @@ servers refuse to send the state, and stock Synapse tries again, and fails, on
 every start. Synaxis skips the resync at startup for rooms no local user is in;
 a new join starts it again.
 
+### Joins after an invite over federation reach the other servers
+
+When a user of a server already in a room is invited from another server, and
+joins before that server has sent the invite in a transaction, Synapse builds
+the join on top of the invite, which has no room state yet. Looking up the state
+at the join's parents then came back empty, unless the other parent happened to
+be cached, so a federation sender worker could send the join to no server at
+all. Synaxis looks up the state of the other parents on their own.
+
 ## Installing
 
 ### Arch Linux
