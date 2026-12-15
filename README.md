@@ -449,8 +449,9 @@ media_deduplication:
 - Files in encrypted rooms are encrypted with a new key each time they are
   sent, so they never match: only media from unencrypted rooms is shared.
 - It needs local media storage, and all of `media_store_path` on one
-  filesystem. With workers, it runs on `media_instance_running_background_jobs`
-  (or wherever the media repository runs if that is not set).
+  filesystem. It runs on the instance named by
+  `media_instance_running_background_jobs`, or on the main process if that is
+  not set. If the main process does not serve media, set it to a media worker.
 - After a restart, the first pass looks at all media again. Files already
   linked are skipped after a quick check, so this is cheap.
 - Backups have to keep hard links (`rsync -H`, for example), or the copies

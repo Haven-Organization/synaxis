@@ -62,10 +62,16 @@ class MediaDeduplicator:
         self._hashing_done = False
 
     def start(self) -> None:
-        """Run on the instance that runs media background jobs, if it stores media."""
+        """Run on the instance that runs media background jobs (by default the main
+        process), if it stores media."""
         config = self._hs.config.media
         instance = config.media_instance_running_background_jobs
-        if instance is not None and instance != self._hs.get_instance_name():
+        if instance is None:
+            # Any worker serving media, even federation ones, has a media
+            # repository: run on one process only
+            if self._hs.config.worker.worker_app is not None:
+                return
+        elif instance != self._hs.get_instance_name():
             return
         if not config.enable_local_media_storage:
             logger.warning(

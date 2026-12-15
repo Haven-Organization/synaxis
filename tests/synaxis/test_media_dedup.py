@@ -228,6 +228,26 @@ class MediaDedupInstanceTestCase(unittest.HomeserverTestCase):
         run_pass.assert_not_called()
 
 
+class MediaDedupWorkerTestCase(unittest.HomeserverTestCase):
+    def default_config(self) -> JsonDict:
+        config = super().default_config()
+        config["media_deduplication"] = {"enabled": True}
+        return config
+
+    def test_unset_instance_runs_on_main_process_only(self) -> None:
+        repo = self.hs.get_media_repository()
+        for worker_app, runs in (
+            ("synapse.app.generic_worker", False),
+            (None, True),
+        ):
+            with (
+                patch.object(self.hs.config.worker, "worker_app", worker_app),
+                patch.object(self.hs.get_clock(), "looping_call") as looping_call,
+            ):
+                MediaDeduplicator(self.hs, repo.filepaths).start()
+            self.assertEqual(looping_call.called, runs, worker_app)
+
+
 class MediaDedupNoLocalStorageTestCase(unittest.HomeserverTestCase):
     def default_config(self) -> JsonDict:
         config = super().default_config()
