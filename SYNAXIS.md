@@ -124,6 +124,9 @@ Current patches and the files they touch:
 | Several server names from one deployment | see `MULTI_DOMAIN.md` |
 | Reported name and version | `synapse/util/synaxis_version.py`, `synapse/federation/transport/server/federation.py` |
 | No startup state resync for rooms with no local users | `synapse/handlers/federation.py` (tested in `tests/handlers/test_federation.py`) |
+| Joins after an out-of-band invite reach the room's servers | `synapse/storage/controllers/state.py` |
+| Read receipts sent while a room was partial-state are synced | `synapse/handlers/sync.py` |
+| Media deduplication | `synapse/media/synaxis_dedup.py`, `synapse/media/media_repository.py`, `synapse/config/repository.py` |
 
 Every patch is tested in `tests/synaxis/` (see "Tests for the Synaxis
 changes").
@@ -145,6 +148,9 @@ upstream never touches, so a merge cannot drop or rewrite them:
 | `test_download_size_override.py` | Per-user download size overrides |
 | `test_version.py` | Reported name and version |
 | `test_partial_state_resync.py` | No startup state resync for rooms with no local users |
+| `test_state_group_lookup.py` | Joins after an out-of-band invite reach the room's servers |
+| `test_sync_partial_state_receipts.py` | Read receipts sent while a room was partial-state are synced |
+| `test_media_dedup.py` | Media deduplication |
 
 The only Synaxis test changes outside that directory are to upstream tests
 whose behaviour Synaxis changed (`tests/media/test_media_storage.py`), and the

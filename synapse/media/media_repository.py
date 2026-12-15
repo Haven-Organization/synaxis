@@ -209,6 +209,17 @@ class MediaRepository:
 
         self.media_repository_callbacks = hs.get_module_api_callbacks().media_repository
 
+        # Synaxis: background deduplication of local media, off by default
+        if hs.config.media.media_deduplication_enabled:
+            from synapse.media.synaxis_dedup import MediaDeduplicator
+
+            self.synaxis_deduplicator: MediaDeduplicator | None = MediaDeduplicator(
+                hs, self.filepaths
+            )
+            self.synaxis_deduplicator.start()
+        else:
+            self.synaxis_deduplicator = None
+
     def _start_update_recently_accessed(self) -> Deferred:
         return self.hs.run_as_background_process(
             "update_recently_accessed_media",

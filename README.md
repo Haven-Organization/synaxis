@@ -420,6 +420,42 @@ max_download_size_override_limit: 4G
   a valid access token, and the default otherwise.
 - Only local users can have an override.
 
+### Media deduplication
+
+Off by default. When it is on, a background job finds local uploads whose
+contents are the same as an earlier upload's, and replaces each one's file with
+a hard link to the earlier file. Uploads are stored and answered as usual, so
+it adds nothing to the time an upload takes.
+
+```yaml
+media_deduplication:
+  enabled: true
+  # How often the job looks at new uploads (default 1h)
+  interval: 1h
+  # Also hash media uploaded before Synapse 1.128, which stored no hashes, so
+  # it can be deduplicated too (default false)
+  hash_older_media: false
+  # How fast to read files for that, in bytes a second (default 20M)
+  hash_rate: 20M
+```
+
+- Every media ID keeps its own database row and file path, so downloads,
+  deletion, quarantine and media retention work as before. Deleting one media
+  ID removes one link, and the data goes with the last one. Rolling back to
+  stock Synapse is safe: it sees ordinary files.
+- Uploads match when their SHA-256 hash (which Synapse stores for each upload
+  since 1.128) and their length are the same. Quarantined media, URL preview
+  media and thumbnails are left alone.
+- Files in encrypted rooms are encrypted with a new key each time they are
+  sent, so they never match: only media from unencrypted rooms is shared.
+- It needs local media storage, and all of `media_store_path` on one
+  filesystem. With workers, it runs on `media_instance_running_background_jobs`
+  (or wherever the media repository runs if that is not set).
+- After a restart, the first pass looks at all media again. Files already
+  linked are skipped after a quick check, so this is cheap.
+- Backups have to keep hard links (`rsync -H`, for example), or the copies
+  come back as separate files.
+
 ### Reported name and version
 
 The federation version endpoint (`/_matrix/federation/v1/version`), which

@@ -30,6 +30,7 @@ CHANGED_UPSTREAM_TESTS=(tests.media.test_media_storage)
 # fails here instead of silently running fewer tests.
 EXPECTED_MODULES=(
     test_download_size_override
+    test_media_dedup
     test_media_range
     test_multi_domain
     test_multi_domain_clients

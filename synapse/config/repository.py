@@ -192,6 +192,25 @@ class ContentRepositoryConfig(Config):
         self.max_download_size_override_limit = self.parse_size(
             config.get("max_download_size_override_limit", self.max_upload_size)
         )
+        # Synaxis: hard-link local uploads with the same contents to one file,
+        # in the background (README.md, "Media deduplication"). Off by default.
+        dedup_config = config.get("media_deduplication") or {}
+        if not isinstance(dedup_config, dict):
+            raise ConfigError("must be a dictionary", ("media_deduplication",))
+        self.media_deduplication_enabled = bool(dedup_config.get("enabled", False))
+        self.media_deduplication_interval_ms = self.parse_duration(
+            dedup_config.get("interval", "1h")
+        )
+        if self.media_deduplication_interval_ms <= 0:
+            raise ConfigError("must be positive", ("media_deduplication", "interval"))
+        self.media_deduplication_hash_older_media = bool(
+            dedup_config.get("hash_older_media", False)
+        )
+        self.media_deduplication_hash_rate = self.parse_size(
+            dedup_config.get("hash_rate", "20M")
+        )
+        if self.media_deduplication_hash_rate <= 0:
+            raise ConfigError("must be positive", ("media_deduplication", "hash_rate"))
 
         # Only enable the media repo if either the media repo is enabled or the
         # current worker app is the media repo.
