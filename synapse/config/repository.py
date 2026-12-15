@@ -203,14 +203,6 @@ class ContentRepositoryConfig(Config):
         )
         if self.media_deduplication_interval_ms <= 0:
             raise ConfigError("must be positive", ("media_deduplication", "interval"))
-        self.media_deduplication_hash_older_media = bool(
-            dedup_config.get("hash_older_media", False)
-        )
-        self.media_deduplication_hash_rate = self.parse_size(
-            dedup_config.get("hash_rate", "20M")
-        )
-        if self.media_deduplication_hash_rate <= 0:
-            raise ConfigError("must be positive", ("media_deduplication", "hash_rate"))
 
         # Only enable the media repo if either the media repo is enabled or the
         # current worker app is the media repo.

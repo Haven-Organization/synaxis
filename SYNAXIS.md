@@ -126,7 +126,7 @@ Current patches and the files they touch:
 | No startup state resync for rooms with no local users | `synapse/handlers/federation.py` (tested in `tests/handlers/test_federation.py`) |
 | Joins after an out-of-band invite reach the room's servers | `synapse/storage/controllers/state.py` |
 | Read receipts sent while a room was partial-state are synced | `synapse/handlers/sync.py` |
-| Media deduplication | `synapse/media/synaxis_dedup.py`, `synapse/media/media_repository.py`, `synapse/config/repository.py` |
+| Media deduplication | `synapse/media/synaxis_dedup.py`, `synapse/media/media_repository.py`, `synapse/config/repository.py`, `synapse/rest/admin/synaxis_media_dedup.py`, `synapse/rest/admin/media.py` |
 
 Every patch is tested in `tests/synaxis/` (see "Tests for the Synaxis
 changes").

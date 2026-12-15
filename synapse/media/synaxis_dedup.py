@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from synapse.logging.context import defer_to_thread
 from synapse.media.filepath import MediaFilePaths
 from synapse.storage.database import LoggingTransaction, make_in_list_sql_clause
+from synapse.types import JsonDict
 from synapse.util.duration import Duration
 
 if TYPE_CHECKING:
@@ -51,15 +52,12 @@ class MediaDeduplicator:
         self._filepaths = filepaths
         config = hs.config.media
         self._interval = Duration(milliseconds=config.media_deduplication_interval_ms)
-        self._hash_older_media = config.media_deduplication_hash_older_media
-        self._hash_rate = config.media_deduplication_hash_rate
         self._lookback_ms = config.unused_expiration_time + _LOOKBACK_MARGIN_MS
         # When the last pass started: uploads from before it (minus the
         # lookback) are done. None until the first pass, which covers all media.
         self._last_pass_ts: int | None = None
-        # How far hashing older media has got, by (created_ts, media_id).
-        self._hash_cursor: tuple[int, str] = (-1, "")
-        self._hashing_done = False
+        # The admin API job's status, while it runs or after it finished.
+        self._job: dict[str, int | bool] | None = None
 
     def start(self) -> None:
         """Run on the instance that runs media background jobs (by default the main
@@ -86,34 +84,40 @@ class MediaDeduplicator:
         )
 
     async def run_pass(self) -> None:
-        """Hashes older media (if enabled) and deduplicates media not yet looked at."""
-        if self._hash_older_media and not self._hashing_done:
-            await self._hash_older()
-
+        """Deduplicates media not yet looked at."""
         now = self._clock.time_msec()
-        if self._last_pass_ts is None:
-            cursor: tuple[int, str] = (-1, "")
-        else:
-            cursor = (self._last_pass_ts - self._lookback_ms, "")
-        linked = freed = 0
+        since = (
+            -1 if self._last_pass_ts is None else self._last_pass_ts - self._lookback_ms
+        )
+        status = {"linked": 0, "freed_bytes": 0}
+        await self._deduplicate_hashed(since, now, status)
+        self._last_pass_ts = now
+        if status["linked"]:
+            logger.info(
+                "Media deduplication: linked %d files, freeing %d bytes",
+                status["linked"],
+                status["freed_bytes"],
+            )
+
+    async def _deduplicate_hashed(
+        self, since_ts: int, until_ts: int, status: dict[str, int | bool]
+    ) -> None:
+        """Deduplicates media with a hash uploaded in (since_ts, until_ts], adding
+        to the counts in `status`."""
+        cursor: tuple[int, str] = (since_ts, "")
         while True:
             rows = await self._db_pool.runInteraction(
                 "synaxis_media_dedup_candidates",
                 self._get_candidates_txn,
                 cursor,
-                now,
+                until_ts,
             )
             if not rows:
-                break
-            n, b = await self._deduplicate([(r[0], r[1], r[2]) for r in rows])
-            linked += n
-            freed += b
+                return
+            linked, freed = await self._deduplicate([(r[0], r[1], r[2]) for r in rows])
+            status["linked"] = int(status["linked"]) + linked
+            status["freed_bytes"] = int(status["freed_bytes"]) + freed
             cursor = (rows[-1][3], rows[-1][0])
-        self._last_pass_ts = now
-        if linked:
-            logger.info(
-                "Media deduplication: linked %d files, freeing %d bytes", linked, freed
-            )
 
     @staticmethod
     def _get_candidates_txn(
@@ -136,11 +140,12 @@ class MediaDeduplicator:
         return [(r[0], r[1], r[2], r[3]) for r in txn]
 
     async def _deduplicate(
-        self, candidates: list[tuple[str, str, int]]
+        self, candidates: list[tuple[str, str, int]], whole_groups: bool = False
     ) -> tuple[int, int]:
         """Links each candidate (media_id, sha256, length) to the earliest upload
-        with the same contents. Returns how many files were linked and the bytes
-        freed."""
+        with the same contents. With `whole_groups`, links every upload with the
+        same contents as a candidate, for when a candidate is older than uploads
+        already linked. Returns how many files were linked and the bytes freed."""
         hashes = {sha256 for _, sha256, _ in candidates}
 
         def _get_groups_txn(txn: LoggingTransaction) -> list[tuple[str, str, int]]:
@@ -167,6 +172,8 @@ class MediaDeduplicator:
         for media_id, sha256, length in rows:
             groups.setdefault((sha256, length), []).append(media_id)
 
+        if whole_groups:
+            candidates = rows
         work = []
         for media_id, sha256, length in candidates:
             group = groups.get((sha256, length), [])
@@ -211,37 +218,50 @@ class MediaDeduplicator:
             sum(size for m, size in linked if m in remaining_ids),
         )
 
-    async def _hash_older(self) -> None:
-        """Hashes local media uploaded before Synapse stored hashes (1.128), at
-        most `hash_rate` bytes a second, and deduplicates it."""
+    def job_status(self) -> JsonDict:
+        if self._job is None:
+            return {"running": False}
+        return dict(self._job)
+
+    def start_job(self, hash_unhashed: bool, rate: int) -> bool:
+        """Starts the admin API job: deduplicates all media with a hash, then, with
+        `hash_unhashed`, hashes local media that has no hash (uploaded before
+        Synapse 1.128 stored hashes) at most `rate` bytes a second, deduplicating
+        it as it goes. Returns False if the job is already running."""
+        if self._job is not None and self._job["running"]:
+            return False
+        self._job = {"running": True, "linked": 0, "freed_bytes": 0}
+        if hash_unhashed:
+            self._job.update({"hashed": 0, "missing": 0})
+        self._hs.run_as_background_process(
+            "synaxis_media_deduplication_job",
+            self._run_job,
+            self._job,
+            hash_unhashed,
+            rate,
+        )
+        return True
+
+    async def _run_job(
+        self, status: dict[str, int | bool], hash_unhashed: bool, rate: int
+    ) -> None:
+        try:
+            await self._deduplicate_hashed(-1, self._clock.time_msec(), status)
+            if hash_unhashed:
+                await self._hash_unhashed(status, rate)
+            logger.info("Media deduplication job done: %s", status)
+        finally:
+            status["running"] = False
+
+    async def _hash_unhashed(self, status: dict[str, int | bool], rate: int) -> None:
+        cursor: tuple[int, str] = (-1, "")
         while True:
-
-            def _get_unhashed_txn(
-                txn: LoggingTransaction, cursor: tuple[int, str]
-            ) -> list[tuple[str, int, int]]:
-                txn.execute(
-                    """
-                    SELECT media_id, media_length, created_ts
-                    FROM local_media_repository
-                    WHERE (created_ts > ? OR (created_ts = ? AND media_id > ?))
-                        AND sha256 IS NULL
-                        AND url_cache IS NULL
-                        AND media_length IS NOT NULL
-                    ORDER BY created_ts, media_id
-                    LIMIT ?
-                    """,
-                    (cursor[0], cursor[0], cursor[1], 100),
-                )
-                return [(r[0], r[1], r[2]) for r in txn]
-
             rows = await self._db_pool.runInteraction(
-                "synaxis_media_dedup_unhashed", _get_unhashed_txn, self._hash_cursor
+                "synaxis_media_dedup_unhashed", self._get_unhashed_txn, cursor
             )
             if not rows:
-                self._hashing_done = True
-                logger.info("Media deduplication: older media all hashed")
-                return
-
+                break
+            cursor = (rows[-1][2], rows[-1][0])
             hashed = await defer_to_thread(
                 self._reactor,
                 _hash_files,
@@ -249,21 +269,54 @@ class MediaDeduplicator:
                     (m, length, self._filepaths.local_media_filepath(m))
                     for m, length, _ in rows
                 ],
-                self._hash_rate,
+                rate,
             )
+            status["missing"] = int(status["missing"]) + len(rows) - len(hashed)
+            if not hashed:
+                continue
+            await self._db_pool.runInteraction(
+                "synaxis_media_dedup_store_hashes",
+                self._store_hashes_txn,
+                hashed,
+            )
+            status["hashed"] = int(status["hashed"]) + len(hashed)
+            lengths = {m: length for m, length, _ in rows}
+            # Hashed media is older than media with a hash, which may already be
+            # linked to a later upload: relink the whole group to the earliest
+            linked, freed = await self._deduplicate(
+                [(m, sha256, lengths[m]) for m, sha256 in hashed], whole_groups=True
+            )
+            status["linked"] = int(status["linked"]) + linked
+            status["freed_bytes"] = int(status["freed_bytes"]) + freed
 
-            def _store_hashes_txn(txn: LoggingTransaction) -> None:
-                txn.execute_batch(
-                    "UPDATE local_media_repository SET sha256 = ?"
-                    " WHERE media_id = ? AND sha256 IS NULL",
-                    [(sha256, media_id) for media_id, sha256 in hashed],
-                )
+    @staticmethod
+    def _get_unhashed_txn(
+        txn: LoggingTransaction, cursor: tuple[int, str]
+    ) -> list[tuple[str, int, int]]:
+        txn.execute(
+            """
+            SELECT media_id, media_length, created_ts
+            FROM local_media_repository
+            WHERE (created_ts > ? OR (created_ts = ? AND media_id > ?))
+                AND sha256 IS NULL
+                AND url_cache IS NULL
+                AND media_length IS NOT NULL
+            ORDER BY created_ts, media_id
+            LIMIT ?
+            """,
+            (cursor[0], cursor[0], cursor[1], 100),
+        )
+        return [(r[0], r[1], r[2]) for r in txn]
 
-            if hashed:
-                await self._db_pool.runInteraction(
-                    "synaxis_media_dedup_store_hashes", _store_hashes_txn
-                )
-            self._hash_cursor = (rows[-1][2], rows[-1][0])
+    @staticmethod
+    def _store_hashes_txn(
+        txn: LoggingTransaction, hashed: list[tuple[str, str]]
+    ) -> None:
+        txn.execute_batch(
+            "UPDATE local_media_repository SET sha256 = ?"
+            " WHERE media_id = ? AND sha256 IS NULL",
+            [(sha256, media_id) for media_id, sha256 in hashed],
+        )
 
 
 def _link_files(

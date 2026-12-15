@@ -40,6 +40,7 @@ from synapse.rest.admin._base import (
     assert_requester_is_admin,
     assert_user_is_admin,
 )
+from synapse.rest.admin.synaxis_media_dedup import DeduplicateMediaRestServlet
 from synapse.storage.databases.main.media_repository import (
     MediaSortOrder,
 )
@@ -613,6 +614,8 @@ def register_servlets_for_media_repo(hs: "HomeServer", http_server: HttpServer) 
     Media repo specific APIs.
     """
     PurgeMediaCacheRestServlet(hs).register(http_server)
+    # Synaxis: deduplicate media, hashing media without a hash
+    DeduplicateMediaRestServlet(hs).register(http_server)
     QuarantineMediaInRoom(hs).register(http_server)
     QuarantineMediaByID(hs).register(http_server)
     UnquarantineMediaByID(hs).register(http_server)

@@ -432,12 +432,34 @@ media_deduplication:
   enabled: true
   # How often the job looks at new uploads (default 1h)
   interval: 1h
-  # Also hash media uploaded before Synapse 1.128, which stored no hashes, so
-  # it can be deduplicated too (default false)
-  hash_older_media: false
-  # How fast to read files for that, in bytes a second (default 20M)
-  hash_rate: 20M
 ```
+
+An admin can also run the job once over all media, with the background job
+enabled or not:
+
+```sh
+# Start
+curl -X POST -H "Authorization: Bearer <admin token>" \
+  -d '{"hash_unhashed": true, "rate": 20000000}' \
+  https://example.com/_synapse/admin/v1/media/deduplicate
+
+# Progress: {"running": true, "linked": 85, "freed_bytes": 912000000, "hashed": 1200, "missing": 3}
+curl -H "Authorization: Bearer <admin token>" \
+  https://example.com/_synapse/admin/v1/media/deduplicate
+```
+
+- It first links every upload that has a hash to the earliest upload with the
+  same contents.
+- With `"hash_unhashed": true`, it then also hashes the uploads without a hash
+  (Synapse stores one for each upload only since 1.128), and links them as it
+  goes. `rate` limits how fast files are read for that, in bytes a second
+  (default 20000000). `missing` counts uploads whose file is not on disk or not
+  of the stored length; they stay without a hash.
+- It runs in the process that answers the request and does not resume after a
+  restart: start it again, and it carries on with what is left. Starting it
+  while it runs returns 409.
+
+For both:
 
 - Every media ID keeps its own database row and file path, so downloads,
   deletion, quarantine and media retention work as before. Deleting one media
@@ -449,10 +471,10 @@ media_deduplication:
 - Files in encrypted rooms are encrypted with a new key each time they are
   sent, so they never match: only media from unencrypted rooms is shared.
 - It needs local media storage, and all of `media_store_path` on one
-  filesystem. It runs on the instance named by
+  filesystem. The background job runs on the instance named by
   `media_instance_running_background_jobs`, or on the main process if that is
   not set. If the main process does not serve media, set it to a media worker.
-- After a restart, the first pass looks at all media again. Files already
+- After a restart, the background job's first pass looks at all media again. Files already
   linked are skipped after a quick check, so this is cheap.
 - Backups have to keep hard links (`rsync -H`, for example), or the copies
   come back as separate files.
